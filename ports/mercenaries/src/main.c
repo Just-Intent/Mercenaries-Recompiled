@@ -1383,6 +1383,27 @@ void recomp_transition_pool_reset_checkpoint(uint32_t guest_va)
  *   - Add dumps of game-specific globals (heap handles, state flags)
  *   - Add SEH simulation if your game uses __try/__except
  */
+/* foundry 0.406: 16 words of guest RAM at `at`, appended to a crash log's
+ * text as "<label> <at>: w0 w1 ..." (read with ReadProcessMemory, so a bad
+ * address can't fault inside the handler); nothing for an address outside
+ * guest RAM. */
+static int crash_words_at(char *out, int used, int size, const char *label, uint32_t at)
+{
+    uint32_t w[16];
+    SIZE_T got = 0u;
+    if (used <= 0 || used >= size - 200 || at < 0x00010000u || at > 0x03FFFFC0u)
+        return used;
+    if (!ReadProcessMemory(GetCurrentProcess(),
+                           (const void *)((uintptr_t)g_xbox_mem_offset + at),
+                           w, sizeof(w), &got) || got != sizeof(w))
+        return used;
+    used += snprintf(out + used, size - used, "%s %08X:", label, at);
+    for (int i = 0; i < 16 && used > 0 && used < size - 10; ++i)
+        used += snprintf(out + used, size - used, " %08X", w[i]);
+    if (used > 0 && used < size - 1) out[used++] = '\n', out[used] = 0;
+    return used;
+}
+
 static void capture_crash_guest_memory(void)
 {
     static volatile LONG attempted;
@@ -1687,7 +1708,7 @@ static LONG CALLBACK veh_handler(PEXCEPTION_POINTERS ep)
             (uintptr_t)ep->ContextRecord->Rip,g_recomp_current_func,
             g_eax,g_ecx,g_edx,g_esp);
         {   /* foundry 0.319: what the record left out, into the crash log */
-            static char more[4096];
+            static char more[12288];
             int used = snprintf(more, sizeof(more),
                 "%s guest %08X; ebx=%08X esi=%08X edi=%08X ebp=%08X\n",
                 ep->ExceptionRecord->ExceptionInformation[0] ? "write to" : "read of",
@@ -1714,6 +1735,32 @@ static LONG CALLBACK veh_handler(PEXCEPTION_POINTERS ep)
                     used += snprintf(more + used, sizeof(more) - used, " %08X",
                                      g_recomp_recent_funcs[(end - 1u - i) & 63u]);
                 if (used < (int)sizeof(more) - 1) more[used++] = '\n', more[used] = 0;
+            }
+            {   /* foundry 0.406: the memory each register points at, the
+                 * frame's (ebp) words and the memory its first four
+                 * arguments point at: a wild pointer read from a list (a
+                 * Havok solver stream, a collision tree) shows where it came
+                 * from and what the list held */
+                const int sz = (int)sizeof(more);
+                used = crash_words_at(more, used, sz, "at eax", g_eax);
+                used = crash_words_at(more, used, sz, "at ebx", g_ebx);
+                used = crash_words_at(more, used, sz, "at ecx", g_ecx);
+                used = crash_words_at(more, used, sz, "at ecx-0x40", g_ecx - 0x40u);
+                used = crash_words_at(more, used, sz, "at edx", g_edx);
+                used = crash_words_at(more, used, sz, "at esi", g_esi);
+                used = crash_words_at(more, used, sz, "at edi", g_edi);
+                used = crash_words_at(more, used, sz, "at ebp", g_seh_ebp);
+                if (g_seh_ebp >= 0x00010000u && g_seh_ebp <= 0x03FFFFC0u) {
+                    uint32_t args[4];
+                    SIZE_T got = 0u;
+                    if (ReadProcessMemory(GetCurrentProcess(),
+                            (const void *)((uintptr_t)g_xbox_mem_offset + g_seh_ebp + 8u),
+                            args, sizeof(args), &got) && got == sizeof(args)) {
+                        static const char *names[4] = {"at [ebp+8]", "at [ebp+0xC]", "at [ebp+0x10]", "at [ebp+0x14]"};
+                        for (int i = 0; i < 4; ++i)
+                            used = crash_words_at(more, used, sz, names[i], args[i]);
+                    }
+                }
             }
             xbox_preview_log_crash_text(more);
         }
