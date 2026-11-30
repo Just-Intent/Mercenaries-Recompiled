@@ -62,11 +62,17 @@ static void roads_load_file(void)
 {
     WCHAR path[MAX_PATH];
     g_roads_file_tried = 1;
-    if (!xbox_translate_path("D:\\foundry\\roads.bin", path, MAX_PATH))
+    /* 0.415: the disc root holds DATAxbox (as the mod overlay keys it); 0.412
+     * asked for D:\foundry\roads.bin, never there, and said nothing */
+    if (!xbox_translate_path("D:\\DATAxbox\\foundry\\roads.bin", path, MAX_PATH)) {
+        xbox_preview_log_event("roads", "roads.bin: the path didn't translate");
         return;
+    }
     HANDLE f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
-    if (f == INVALID_HANDLE_VALUE)
+    if (f == INVALID_HANDLE_VALUE) {
+        xbox_preview_log_event("roads", "roads.bin: none at %ls (no road meshes)", path);
         return;
+    }
     LARGE_INTEGER size;
     if (GetFileSizeEx(f, &size) && size.QuadPart > 16 && size.QuadPart < 0x10000000) {
         g_roads_file = (uint8_t *)malloc((size_t)size.QuadPart);
@@ -222,6 +228,8 @@ static uint32_t roads_patch(uint32_t slot, unsigned *px_out, unsigned *pz_out)
         g_roads_on = recomp_dev_ini_int("road_meshes", 1) != 0;
         g_roads_lift = recomp_dev_ini_int("road_lift", 0);
         if (g_roads_lift < 0 || g_roads_lift > 64) g_roads_lift = 0;
+        xbox_preview_log_event("roads", "terrain hook reached: road meshes %s, lift %d", g_roads_on ? "on" : "off",
+                               g_roads_lift);
     }
     if (!g_roads_on || !g_xbox_mem_offset || slot < 0x10000u || slot > 0x03FFFF00u || g_esp < 0x20000u ||
         g_esp >= 0x4000000u)
