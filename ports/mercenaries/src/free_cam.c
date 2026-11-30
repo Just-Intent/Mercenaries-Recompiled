@@ -25,7 +25,8 @@ static int test_pose_pending;
  *   wait S        seconds at each point before its frame is saved (streaming); default 5
  *   yaw D         degrees; 0 puts world -z at the image's top and +x at its right
  *   x z [h]       a point, optionally with its own height
- * ('#' starts a comment). The free camera visits each point looking straight
+ * ('#' starts a comment; beside the exe, or in the game folder when the
+ * launcher runs it from mod-cache). The free camera visits each point looking straight
  * down and saves the frame to captures\tour-<time>\NNN_x<x>_z<z>_h<h>.bmp,
  * with tour.txt listing each. F11 (Free Cam off) or a cutscene stops it. */
 #define TOUR_MAX 4096
@@ -70,6 +71,14 @@ int recomp_freecam_tour_start(char *message, size_t size)
         return 0;
     }
     slash[1] = 0;
+    /* 0.413: the launcher runs the exe from <game>\mod-cache\<hash>\runtime\;
+     * the list and the pictures belong in <game> (where the package puts
+     * capture_tour.txt and Collect-Logs looks) */
+    {
+        char *cache = strstr(exe, "\\mod-cache\\");
+        if (cache)
+            cache[1] = 0;
+    }
     snprintf(path, sizeof(path), "%scapture_tour.txt", exe);
     FILE *f = fopen(path, "r");
     if (!f) {

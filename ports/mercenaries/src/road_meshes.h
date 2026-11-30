@@ -18,6 +18,10 @@
  * from the scratch space below the game's stack. The patch's own stream
  * (0x2105A0) is set back afterwards, since an UP draw takes stream 0.
  *
+ * A section's hide mask (0.413) names decal textures left undrawn on patches
+ * with road meshes (recomp_roads_hide, hooked at 0x21E234): a "mesh" road is
+ * laid as decals too, so road_meshes=0 gives the decal roads back.
+ *
  * developer.ini [Developer] road_meshes=0 turns it off; road_lift=N raises
  * every vertex N more height steps (default 0). */
 #ifndef MERC_ROAD_MESHES_H
@@ -52,7 +56,7 @@ static int g_roads_on = -1, g_roads_lift;
 static uint32_t g_roads_map;               /* the patch records the choice below was made for */
 static const uint8_t *g_roads_section;     /* this map's section, or NULL */
 static uint32_t *g_roads_index;            /* per patch: offset of its record in the section, 0 none */
-static unsigned g_roads_side, g_roads_logged;
+static unsigned g_roads_side, g_roads_logged, g_roads_hide;
 
 static void roads_load_file(void)
 {
@@ -139,8 +143,9 @@ static void roads_choose(uint32_t patches)
             }
             g_roads_section = s;
             g_roads_side = side;
-            xbox_preview_log_event("roads", "map %dx%d matched: %u patches with road meshes (%u bytes)", size, size,
-                                   count, bytes);
+            g_roads_hide = roads_u16(s + 10);
+            xbox_preview_log_event("roads", "map %dx%d matched: %u patches with road meshes (%u bytes); decal "
+                                   "textures hidden under them: %04X", size, size, count, bytes, g_roads_hide);
             return;
         }
         at += bytes;
@@ -210,7 +215,8 @@ static void roads_guest_call(uint32_t stack, uint32_t va, unsigned count, const 
     fn();
 }
 
-void recomp_roads_draw(uint32_t slot)
+/* The section's record offset for a cache slot's patch (0: none, or off). */
+static uint32_t roads_patch(uint32_t slot, unsigned *px_out, unsigned *pz_out)
 {
     if (g_roads_on < 0) {
         g_roads_on = recomp_dev_ini_int("road_meshes", 1) != 0;
@@ -219,16 +225,41 @@ void recomp_roads_draw(uint32_t slot)
     }
     if (!g_roads_on || !g_xbox_mem_offset || slot < 0x10000u || slot > 0x03FFFF00u || g_esp < 0x20000u ||
         g_esp >= 0x4000000u)
-        return;
+        return 0;
     uint32_t patches = guest_u32(ROADS_PATCHES);
     if (patches != g_roads_map)
         roads_choose(patches);
     if (!g_roads_section || !g_roads_index)
-        return;
+        return 0;
     unsigned key = roads_g16(slot + 8u), px = key >> 8, pz = key & 0xFFu;
     if (px >= g_roads_side || pz >= g_roads_side)
+        return 0;
+    *px_out = px;
+    *pz_out = pz;
+    return g_roads_index[pz * g_roads_side + px];
+}
+
+/* 0x21E234 (foundry 0.413), before a patch's decals are drawn: the decal
+ * textures the road meshes replace (the section's hide mask: a "mesh" road's
+ * own, laid as decals too as the fallback for road_meshes=0) are left out on
+ * patches with road meshes, by blanking their strips' starts in the cache
+ * slot (the builder writes them again when it rebuilds the slot). */
+void recomp_roads_hide(uint32_t slot)
+{
+    unsigned px, pz;
+    if (!roads_patch(slot, &px, &pz) || !g_roads_hide)
         return;
-    uint32_t off = g_roads_index[pz * g_roads_side + px];
+    for (unsigned t = 0; t < 16u; t++)
+        if (g_roads_hide & (1u << t)) {
+            int16_t none = -1;
+            memcpy(guest_ptr(slot + 0x4Cu + 2u * t), &none, 2);
+        }
+}
+
+void recomp_roads_draw(uint32_t slot)
+{
+    unsigned px, pz;
+    uint32_t off = roads_patch(slot, &px, &pz);
     if (!off)
         return;
     const uint8_t *s = g_roads_section, *p = s + off;
