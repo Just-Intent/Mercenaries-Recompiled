@@ -3553,6 +3553,7 @@ float recomp_options_camera_fov(uint32_t camera, float fov)
 #include "mod_gameplay_guest.h"
 #include "boids_guest.h"
 #include "freecam_streaming.h"
+#include "road_meshes.h"   /* foundry 0.412: road meshes drawn with each patch */
 #include "cargo_helicopters.h"
 #include "ai_boarding.h"
 #include "stream_admission.h"
