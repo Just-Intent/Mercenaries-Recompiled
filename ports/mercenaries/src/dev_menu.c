@@ -95,6 +95,7 @@ int recomp_developer_logging_enabled(void) {
 #define ID_RELATION_SECOND 129
 #define ID_RELATION_KIND 130
 #define ID_RELATION_APPLY 131
+#define ID_TOUR 132
 static void filter_changed(void);
 static const DevVehicle *display_item(unsigned i){return mission_view==2?recomp_dev_troop_at(i):recomp_dev_vehicle_at(i);}
 void recomp_dev_freecam_toggle(void)
@@ -321,7 +322,7 @@ static void layout(void){
  place(GetDlgItem(panel,ID_TROOPS),20,115,130,32);
  place(GetDlgItem(panel,ID_UNTARGETABLE),20,437,145,28);
  place(GetDlgItem(panel,ID_PASSIVE),20,474,145,28);
- place(GetDlgItem(panel,ID_BOIDS),20,515,145,36);
+ place(GetDlgItem(panel,ID_BOIDS),20,515,145,36);place(GetDlgItem(panel,ID_TOUR),20,561,145,36);
  place(GetDlgItem(panel,ID_RELATIONS),20,193,130,32);
  place(relation_first,left,100,(body-50)/2,250);
  place(relation_and,left+(body-50)/2+8,104,34,25);
@@ -352,7 +353,7 @@ static LRESULT CALLBACK panel_proc(HWND h,UINT m,WPARAM w,LPARAM l){
  case WM_CLOSE:hide_panel();return 0;
  case WM_KEYDOWN:if(w==VK_F11){if(!(l&(1L<<30)))recomp_dev_freecam_toggle();return 0;}if(w==VK_F9||w==VK_ESCAPE){hide_panel();return 0;}break;
  case WM_SIZE:if(list)layout();return 0;
- case WM_GETMINMAXINFO:((MINMAXINFO*)l)->ptMinTrackSize.x=px(860);((MINMAXINFO*)l)->ptMinTrackSize.y=px(620);return 0;
+ case WM_GETMINMAXINFO:((MINMAXINFO*)l)->ptMinTrackSize.x=px(860);((MINMAXINFO*)l)->ptMinTrackSize.y=px(660);return 0;
  case WM_CTLCOLORSTATIC:case WM_CTLCOLORBTN:case WM_CTLCOLOREDIT:case WM_CTLCOLORLISTBOX:
   SetTextColor((HDC)w,C_TEXT);SetBkColor((HDC)w,m==WM_CTLCOLORSTATIC?C_BG:C_FIELD);return (LRESULT)(m==WM_CTLCOLORSTATIC?background:field_background);
  case WM_COMMAND:
@@ -370,6 +371,7 @@ static LRESULT CALLBACK panel_proc(HWND h,UINT m,WPARAM w,LPARAM l){
   if(LOWORD(w)==ID_TRAVEL){request_transition(1);return 0;}
   if(LOWORD(w)==ID_PERFORMANCE && HIWORD(w)==BN_CLICKED){recomp_dev_overlay_set(SendDlgItemMessageA(h,ID_PERFORMANCE,BM_GETCHECK,0,0)==BST_CHECKED);return 0;}
   if(LOWORD(w)==ID_FREECAM && HIWORD(w)==BN_CLICKED){recomp_freecam_set(SendDlgItemMessageA(h,ID_FREECAM,BM_GETCHECK,0,0)==BST_CHECKED);return 0;}
+  if(LOWORD(w)==ID_TOUR){char text[256];if(recomp_freecam_tour_start(text,sizeof(text))){SetWindowTextA(status,text);hide_panel();}else SetWindowTextA(status,text);return 0;}
   if(LOWORD(w)==ID_CLOSE){hide_panel();return 0;}
   if(LOWORD(w)==ID_BOOKMARK){if(bookmark_callback)bookmark_callback();SetWindowTextA(status,"Diagnostic bookmark saved (F8).");return 0;}
   if(LOWORD(w)==ID_BOIDS){
@@ -412,13 +414,13 @@ void recomp_dev_menu_toggle(void){
   if(x+px(980)>monitor.rcWork.right)x=monitor.rcWork.right-px(980);
   if(y+px(650)>monitor.rcWork.bottom)y=monitor.rcWork.bottom-px(650);
   if(x<monitor.rcWork.left)x=monitor.rcWork.left;if(y<monitor.rcWork.top)y=monitor.rcWork.top;
-  panel=CreateWindowExA(WS_EX_TOOLWINDOW|WS_EX_LAYERED,c.lpszClassName,"Mercenaries - Developer tools",WS_POPUP|WS_THICKFRAME,x,y,px(980),px(650),owner,NULL,c.hInstance,NULL);
+  panel=CreateWindowExA(WS_EX_TOOLWINDOW|WS_EX_LAYERED,c.lpszClassName,"Mercenaries - Developer tools",WS_POPUP|WS_THICKFRAME,x,y,px(980),px(690),owner,NULL,c.hInstance,NULL);
   if(!panel)return;SetLayeredWindowAttributes(panel,0,238,LWA_ALPHA);
   search=control("EDIT","",WS_TABSTOP|ES_AUTOHSCROLL|WS_BORDER,ID_SEARCH);SendMessageA(search,EM_SETLIMITTEXT,150,0);
   faction=control("COMBOBOX","",WS_TABSTOP|CBS_DROPDOWNLIST|WS_VSCROLL,ID_FACTION);kind=control("COMBOBOX","",WS_TABSTOP|CBS_DROPDOWNLIST|WS_VSCROLL,ID_KIND);
   list=control("LISTBOX","",WS_TABSTOP|WS_VSCROLL|LBS_NOTIFY|LBS_OWNERDRAWFIXED|LBS_HASSTRINGS|LBS_NOINTEGRALHEIGHT,ID_LIST);SendMessageA(list,LB_SETITEMHEIGHT,0,px(52));
   details=control("STATIC","",SS_LEFT,0);spawn=control("BUTTON","Spawn",WS_TABSTOP|BS_OWNERDRAW,ID_SPAWN);status=control("STATIC","",SS_LEFT,0);
-  close_after=control("BUTTON","Close after spawning",WS_TABSTOP|BS_AUTOCHECKBOX,ID_AUTOCLOSE);control("BUTTON","Close",WS_TABSTOP|BS_OWNERDRAW,ID_CLOSE);control("BUTTON","Bookmark log",WS_TABSTOP|BS_OWNERDRAW,ID_BOOKMARK);control("BUTTON","Inspect last spawn",WS_TABSTOP|BS_OWNERDRAW,ID_INSPECT);control("BUTTON","Free Cam (F11)",WS_TABSTOP|BS_AUTOCHECKBOX,ID_FREECAM);control("BUTTON","FPS / Frametime",WS_TABSTOP|BS_AUTOCHECKBOX,ID_PERFORMANCE);control("BUTTON","Vehicles",WS_TABSTOP|BS_OWNERDRAW,ID_VEHICLES);
+  close_after=control("BUTTON","Close after spawning",WS_TABSTOP|BS_AUTOCHECKBOX,ID_AUTOCLOSE);control("BUTTON","Close",WS_TABSTOP|BS_OWNERDRAW,ID_CLOSE);control("BUTTON","Bookmark log",WS_TABSTOP|BS_OWNERDRAW,ID_BOOKMARK);control("BUTTON","Inspect last spawn",WS_TABSTOP|BS_OWNERDRAW,ID_INSPECT);control("BUTTON","Free Cam (F11)",WS_TABSTOP|BS_AUTOCHECKBOX,ID_FREECAM);control("BUTTON","Capture tour",WS_TABSTOP|BS_OWNERDRAW,ID_TOUR);control("BUTTON","FPS / Frametime",WS_TABSTOP|BS_AUTOCHECKBOX,ID_PERFORMANCE);control("BUTTON","Vehicles",WS_TABSTOP|BS_OWNERDRAW,ID_VEHICLES);
   control("BUTTON","Missions / Travel",WS_TABSTOP|BS_OWNERDRAW,ID_MISSIONS);
   control("BUTTON","Troops",WS_TABSTOP|BS_OWNERDRAW,ID_TROOPS);
   control("BUTTON","Untargetable",WS_TABSTOP|BS_AUTOCHECKBOX,ID_UNTARGETABLE);

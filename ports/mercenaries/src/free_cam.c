@@ -20,6 +20,146 @@ static XBOX_GAMEPAD input;
 static float position[3], yaw, pitch, roll;
 static float test_pose[5];
 static int test_pose_pending;
+/* Overhead capture tour (foundry 0.411). capture_tour.txt beside the exe:
+ *   height H      metres (world y) the camera sits at; default 120
+ *   wait S        seconds at each point before its frame is saved (streaming); default 5
+ *   yaw D         degrees; 0 puts world -z at the image's top and +x at its right
+ *   x z [h]       a point, optionally with its own height
+ * ('#' starts a comment). The free camera visits each point looking straight
+ * down and saves the frame to captures\tour-<time>\NNN_x<x>_z<z>_h<h>.bmp,
+ * with tour.txt listing each. F11 (Free Cam off) or a cutscene stops it. */
+#define TOUR_MAX 4096
+static float tour_points[TOUR_MAX][3];
+static unsigned tour_count, tour_index;
+static volatile LONG tour_active;
+static float tour_wait = 5.f, tour_yaw;
+static ULONGLONG tour_arrived;
+static int tour_saved;
+static char tour_dir[MAX_PATH];
+static FILE *tour_log;
+static void tour_stop(const char *why)
+{
+    if (!InterlockedExchange(&tour_active, 0))
+        return;
+    if (tour_log) {
+        fprintf(tour_log, "# %s after %u of %u points\n", why, tour_index, tour_count);
+        fclose(tour_log);
+        tour_log = NULL;
+    }
+    fprintf(stderr, "[CAPTURE-TOUR] %s after %u of %u points: %s\n", why, tour_index, tour_count, tour_dir);
+}
+int recomp_freecam_tour_active(void)
+{
+    return InterlockedCompareExchange(&tour_active, 0, 0) != 0;
+}
+/* Reads the list and starts; message says what happened (for the menu's status line). */
+int recomp_freecam_tour_start(char *message, size_t size)
+{
+    char exe[MAX_PATH], path[MAX_PATH], line[256];
+    float height = 120.f;
+    DWORD n = GetModuleFileNameA(NULL, exe, MAX_PATH);
+    char *slash = n && n < MAX_PATH ? strrchr(exe, '\\') : NULL;
+    if (recomp_freecam_tour_active()) {
+        tour_stop("stopped from the menu");
+        recomp_freecam_set(0);
+        snprintf(message, size, "Capture tour stopped.");
+        return 0;
+    }
+    if (!slash) {
+        snprintf(message, size, "Capture tour: no exe path.");
+        return 0;
+    }
+    slash[1] = 0;
+    snprintf(path, sizeof(path), "%scapture_tour.txt", exe);
+    FILE *f = fopen(path, "r");
+    if (!f) {
+        snprintf(message, size, "Capture tour: no capture_tour.txt beside the exe.");
+        return 0;
+    }
+    tour_count = 0;
+    tour_wait = 5.f;
+    tour_yaw = 0.f;
+    while (fgets(line, sizeof(line), f)) {
+        float a, b, c;
+        char *hash = strchr(line, '#');
+        if (hash)
+            *hash = 0;
+        if (sscanf(line, " height %f", &a) == 1) { if (isfinite(a)) height = a; continue; }
+        if (sscanf(line, " wait %f", &a) == 1) { if (isfinite(a) && a >= .5f && a <= 120.f) tour_wait = a; continue; }
+        if (sscanf(line, " yaw %f", &a) == 1) { if (isfinite(a)) tour_yaw = a * 0.01745329252f; continue; }
+        int got = sscanf(line, " %f %f %f", &a, &b, &c);
+        if (got >= 2 && tour_count < TOUR_MAX && isfinite(a) && isfinite(b)) {
+            tour_points[tour_count][0] = a;
+            tour_points[tour_count][1] = got == 3 && isfinite(c) ? c : height;
+            tour_points[tour_count][2] = b;
+            tour_count++;
+        }
+    }
+    fclose(f);
+    if (!tour_count) {
+        snprintf(message, size, "Capture tour: capture_tour.txt has no points (lines of x z).");
+        return 0;
+    }
+    SYSTEMTIME t;
+    GetLocalTime(&t);
+    snprintf(path, sizeof(path), "%scaptures", exe);
+    CreateDirectoryA(path, NULL);
+    snprintf(tour_dir, sizeof(tour_dir), "%scaptures\\tour-%04u%02u%02u-%02u%02u%02u", exe, t.wYear, t.wMonth,
+             t.wDay, t.wHour, t.wMinute, t.wSecond);
+    CreateDirectoryA(tour_dir, NULL);
+    snprintf(path, sizeof(path), "%s\\tour.txt", tour_dir);
+    tour_log = fopen(path, "w");
+    if (tour_log)
+        fprintf(tour_log, "# capture tour: %u points, wait %.1f s, yaw %.1f deg (image top = world -z at yaw 0, "
+                "right = +x); camera looks straight down\n# index file x z height\n", tour_count, tour_wait,
+                tour_yaw / 0.01745329252f);
+    tour_index = 0;
+    tour_saved = 0;
+    tour_arrived = 0;
+    InterlockedExchange(&tour_active, 1);
+    recomp_freecam_set(1);
+    snprintf(message, size, "Capture tour: %u points, about %u s. Saving to captures\\%s.", tour_count,
+             (unsigned)(tour_count * (tour_wait + .5f)), strrchr(tour_dir, '\\') + 1);
+    fprintf(stderr, "[CAPTURE-TOUR] %u points, wait %.1f s: %s\n", tour_count, tour_wait, tour_dir);
+    return 1;
+}
+/* One step of the tour, on the camera thread: returns 1 while it owns the pose. */
+static int tour_step(void)
+{
+    extern void d3d8_DebugQueueFrameCapture(const char *path);
+    if (!recomp_freecam_tour_active())
+        return 0;
+    ULONGLONG now = GetTickCount64();
+    if (tour_index >= tour_count) {
+        tour_stop("finished");
+        recomp_freecam_set(0);
+        return 0;
+    }
+    const float *p = tour_points[tour_index];
+    position[0] = p[0];
+    position[1] = p[1];
+    position[2] = p[2];
+    yaw = tour_yaw;
+    pitch = 1.570796327f;            /* straight down */
+    roll = 0.f;
+    if (!tour_arrived)
+        tour_arrived = now;
+    if (!tour_saved && now - tour_arrived >= (ULONGLONG)(tour_wait * 1000.f)) {
+        char file[MAX_PATH + 96];
+        snprintf(file, sizeof(file), "%s\\%03u_x%.0f_z%.0f_h%.0f.bmp", tour_dir, tour_index, p[0], p[2], p[1]);
+        d3d8_DebugQueueFrameCapture(file);
+        if (tour_log) {
+            fprintf(tour_log, "%u %s %.2f %.2f %.2f\n", tour_index, strrchr(file, '\\') + 1, p[0], p[2], p[1]);
+            fflush(tour_log);
+        }
+        tour_saved = 1;
+    } else if (tour_saved && now - tour_arrived >= (ULONGLONG)(tour_wait * 1000.f) + 500u) {
+        tour_index++;                /* the capture is taken at the next shown frame */
+        tour_saved = 0;
+        tour_arrived = 0;
+    }
+    return 1;
+}
 int recomp_freecam_enabled(void)
 {
     return InterlockedCompareExchange(&requested, 0, 0) != 0;
@@ -28,6 +168,7 @@ void recomp_freecam_set(int enabled)
 {
     /* UI only requests a mode; guest memory is touched on the camera thread. */
     if (!enabled) {
+        tour_stop("Free Cam turned off");
         InterlockedExchange(&time_mode, 0);
         resume_mode = 0;
     }
@@ -148,6 +289,7 @@ void recomp_freecam_camera(uint32_t camera, uint32_t matrix, float dt)
     LONG gen = InterlockedCompareExchange(&generation, 0, 0);
     if (initialized && pose_generation == gen && owner != state_owner) {
         /* A cutscene/death/scope transition owns its camera. Do not override it. */
+        tour_stop("a cutscene or camera change took over");
         recomp_freecam_set(0);
         initialized = 0;
         memset(&input, 0, sizeof(input));
@@ -180,11 +322,17 @@ void recomp_freecam_camera(uint32_t camera, uint32_t matrix, float dt)
     if (dt > .1f)
         dt = .1f;
     float mx = 0, my = 0;
+    int touring = tour_step();
     recomp_controls_freecam_look(&mx, &my);
+    if (touring) {
+        memset(&input, 0, sizeof(input));   /* the tour owns the pose; sticks and mouse do nothing */
+        mx = my = 0;
+    }
     yaw -= stick(input.sThumbRX) * 2.f * dt + mx;
     pitch -= stick(input.sThumbRY) * 2.f * dt;
     pitch += my;
-    pitch = fmaxf(-1.553343f, fminf(1.553343f, pitch));
+    if (!touring)
+        pitch = fmaxf(-1.553343f, fminf(1.553343f, pitch));
     yaw = remainderf(yaw, 6.283185307f);
     /* Q/E bank around the viewing axis at 60 degrees per real-time second. */
     roll = remainderf(roll + recomp_controls_freecam_roll() * 1.047197551f * dt, 6.283185307f);

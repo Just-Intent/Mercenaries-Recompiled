@@ -11,4 +11,7 @@ void recomp_freecam_context(uint32_t main_state);
 void recomp_freecam_input(XBOX_INPUT_STATE *state,int gameplay,int blocked);
 void recomp_freecam_camera(uint32_t camera,uint32_t matrix,float dt);
 int recomp_freecam_focus(float position_out[3],float direction_out[3]);
+#include <stddef.h>
+int recomp_freecam_tour_start(char *message,size_t size);
+int recomp_freecam_tour_active(void);
 #endif
