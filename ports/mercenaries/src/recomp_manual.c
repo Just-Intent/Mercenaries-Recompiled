@@ -20717,6 +20717,46 @@ int recomp_small_alloc_failed(uint32_t size)
     return 1;
 }
 
+/* An allocation neither the small-block bins nor the main heap could give
+ * (foundry 0.407). 0x1F7070 then runs the out-of-memory handlers and tries
+ * again for ever (Gaza 2026-11-29, in flight: Havok's large-block path,
+ * 0x18D510 -> 0x18DB80 -> 0x1F7180, with the main heap 15.2 MB free in one
+ * piece, so a request bigger than that). Logged to the game's log (the
+ * preview log, which the user's log zips carry) for the first 4 sizes: the
+ * size, the call's other words, the main heap's free total and largest
+ * piece, and the words on the guest stack that point into the game's code
+ * (its callers, with the arguments between them). */
+void recomp_alloc_stuck(uint32_t size, uint32_t a2, uint32_t a3, uint32_t a4, uint32_t sp)
+{
+    static uint32_t seen[4];
+    static unsigned count;
+    char callers[400];
+    int used = 0;
+    uint32_t total = 0, largest = 0, i;
+    for (i = 0; i < count; i++)
+        if (seen[i] == size) return;
+    if (count >= 4u) return;
+    seen[count++] = size;
+    {   /* the main heap (0x645984): free-block array at +0x10, count at +0x18, 8 bytes each, size second */
+        const uint32_t arr = guest_u32(0x645984u + 0x10u), n = guest_u32(0x645984u + 0x18u);
+        for (i = 0; arr && i < n && i < 4096u; i++) {
+            const uint32_t s = guest_u32(arr + 8u * i + 4u);
+            total += s;
+            if (s > largest) largest = s;
+        }
+    }
+    callers[0] = 0;
+    for (i = 0; i < 0x600u && sp >= 0x10000u && sp + i + 4u < 0x04000000u && used < (int)sizeof(callers) - 12; i += 4u) {
+        const uint32_t w = guest_u32(sp + i);
+        if (w >= 0x00011000u && w < 0x002C0000u) {   /* the game's own code (.text) */
+            used += snprintf(callers + used, sizeof(callers) - used, " +%X:%08X", i, w);
+        }
+    }
+    xbox_preview_log_event("alloc-stuck", "%u bytes (0x%X; args %08X %08X %08X) can't be had: main heap %u free, "
+                           "largest %u; retrying for ever. code words on the stack:%s",
+                           size, size, a2, a3, a4, total, largest, callers);
+}
+
 /* A small-block bin's free list checked as a block is taken (0.313). Gaza's
  * level-load stops: the pool's links held AE2BEC37 because the 0x200-byte
  * bin handed out AE2BEA5B as a block (+0x1DC of it is AE2BEC37): a freed
