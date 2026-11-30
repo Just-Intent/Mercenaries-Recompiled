@@ -20757,6 +20757,34 @@ void recomp_alloc_stuck(uint32_t size, uint32_t a2, uint32_t a3, uint32_t a4, ui
                            size, size, a2, a3, a4, total, largest, callers);
 }
 
+/* Havok's solver setup (0x1CEA70, foundry 0.408): it sizes the step's solver
+ * buffers from the island's constraint totals (its last argument, [ebp+0x18]:
+ * 2 x [+8] + [+0xC] + [+0x10] + [+0x14] + 4 x [+0x18] + 0x90...) and takes
+ * them from Havok's stack memory (0x18D510). Gaza 2026-11-29: twice a request
+ * of 0x400000C0 bytes, retried for ever: a total gone negative (doubled, it
+ * comes out near 2^30), likely a constraint's share taken off its island
+ * that differs from what was put on. Logged when a total is negative or over
+ * 4 M (first 8): the block's 12 words. */
+void recomp_solver_totals(uint32_t info)
+{
+    static unsigned said;
+    uint32_t w[12], i;
+    int bad = 0;
+    if (said >= 8u || info < 0x10000u || info > 0x03FFFFC0u)
+        return;
+    for (i = 0; i < 12u; i++)
+        w[i] = guest_u32(info + 4u * i);
+    for (i = 2; i <= 6u; i++)
+        if (w[i] > 0x00400000u)
+            bad = 1;
+    if (!bad)
+        return;
+    said++;
+    xbox_preview_log_event("solver-totals", "island totals at %08X out of range: %08X %08X [+8] %08X %08X %08X %08X %08X "
+                           "%08X %08X %08X %08X %08X", info, w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7], w[8], w[9],
+                           w[10], w[11]);
+}
+
 /* A small-block bin's free list checked as a block is taken (0.313). Gaza's
  * level-load stops: the pool's links held AE2BEC37 because the 0x200-byte
  * bin handed out AE2BEA5B as a block (+0x1DC of it is AE2BEC37): a freed
@@ -21462,7 +21490,7 @@ void recomp_trace_vehicle_physics(unsigned stage, uint32_t owner, uint32_t hash,
      * extraction's came after the 60) */
     const DWORD now = GetTickCount();
     if (!first) first = now ? now : 1u;
-    if (said >= 400u) return;
+    if (said >= 3000u) return;   /* 0.408: 3000 (was 400: a long run used them up) */
     if (found && found_said++ >= 60u && now - first < 30000u) return;
     said++;
     xbox_preview_log_event("guest-snapshot", "physics model %u: %s %08X for %08X (vtable %08X) %s %08X (table holds %u)",
