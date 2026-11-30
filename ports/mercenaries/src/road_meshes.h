@@ -39,7 +39,8 @@
 #define ROADS_SCALE_Y 0x0064338Cu
 #define ROADS_PATCHES 0x0064314Cu     /* the patch records: reallocated when a map loads */
 #define ROADS_SIDE 0x0064330Cu        /* patches per side */
-#define ROADS_DTEX 0x006431A8u        /* the 16 decal textures */
+#define ROADS_CACHE 0x00643384u       /* the patch geometry cache (0x643370 + 0x14) */
+#define ROADS_DTEX 0x006431A8u       /* the 16 decal textures */
 #define ROADS_CHUNK 765u              /* vertices per UP draw (12 KB of scratch, whole triangles) */
 
 BOOL xbox_translate_path(const char *xbox_path, WCHAR *host_path_buf, DWORD buf_size);
@@ -239,11 +240,27 @@ static uint32_t roads_patch(uint32_t slot, unsigned *px_out, unsigned *pz_out)
         roads_choose(patches);
     if (!g_roads_section || !g_roads_index)
         return 0;
-    unsigned key = roads_g16(slot + 8u), px = key >> 8, pz = key & 0xFFu;
+    /* 0.416: the patch's key is the cache's (0x1EFFA0: u16 keys at cache + 8,
+     * slot i at cache + 0x108 + i * 0xB0); 0.412-0.415 read slot + 8, part of
+     * the slot itself, and found a road patch about once an hour */
+    uint32_t cache = guest_u32(ROADS_CACHE);
+    if (cache < 0x10000u || slot < cache + 0x108u || (slot - cache - 0x108u) % 0xB0u ||
+        (slot - cache - 0x108u) / 0xB0u >= 64u)
+        return 0;
+    unsigned key = roads_g16(cache + 8u + 2u * ((slot - cache - 0x108u) / 0xB0u)), px = key >> 8, pz = key & 0xFFu;
     if (px >= g_roads_side || pz >= g_roads_side)
         return 0;
     *px_out = px;
     *pz_out = pz;
+    {
+        static unsigned seen;
+        if (seen < 6u) {
+            seen++;
+            xbox_preview_log_event("roads", "patch %u,%u drawn (slot %u): %s", px, pz,
+                                   (slot - cache - 0x108u) / 0xB0u,
+                                   g_roads_index[pz * g_roads_side + px] ? "has road meshes" : "no road meshes");
+        }
+    }
     return g_roads_index[pz * g_roads_side + px];
 }
 
