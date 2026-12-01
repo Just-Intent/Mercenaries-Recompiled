@@ -23,7 +23,9 @@
  * laid as decals too, so road_meshes=0 gives the decal roads back.
  *
  * developer.ini [Developer] road_meshes=0 turns it off; road_lift=N raises
- * every vertex N more height steps (default 0). */
+ * every vertex N more height steps (default 0); road_depth_bias (depth units,
+ * default 16) and road_depth_slope (hundredths, default 200) set the meshes'
+ * depth offset (0.420), both 0 for none. */
 #ifndef MERC_ROAD_MESHES_H
 #define MERC_ROAD_MESHES_H
 
@@ -233,6 +235,30 @@ static void roads_guest_call(uint32_t stack, uint32_t va, unsigned count, const 
     fn();
 }
 
+/* 0.420: the road meshes lie in the terrain triangles' own planes, so they
+ * fought them for depth (Gaza: "tons of the roads are flashing", worst far
+ * off). Around the meshes' draws the pass puts the emulator's private road
+ * offset method (0x1FF0, src/nv2a/nv2a_pgraph_d3d11.c: bias in depth units,
+ * slope factor in hundredths, toward the camera) in the game's pushbuffer, so
+ * it lands in order with them; the game's own polygon offset state is
+ * untouched. The pushbuffer is the XDK device's (0x299378: put at +0, the
+ * threshold at +4); 0x28EBA0 (dwords) makes room, as DrawVerticesUP does. */
+static uint32_t g_roads_offset;
+
+static void roads_push_offset(uint32_t stack, uint32_t value)
+{
+    uint32_t words = 2u, dev = guest_u32(0x00299378u);
+    if (dev < 0x10000u)
+        return;
+    roads_guest_call(stack, 0x0028EBA0u, 1, &words);
+    uint32_t put = guest_u32(dev);
+    if (put < 0x10000u)
+        return;
+    uint32_t cmd[2] = {(1u << 18) | 0x1FF0u, value}, next = put + 8u;
+    memcpy(guest_ptr(put), cmd, 8);
+    memcpy(guest_ptr(dev), &next, 4);
+}
+
 /* 0.417: the game's texture manager (0x7934C8) loads a texture while it has
  * references: 0x1F7A70 (handle, 1) adds one (loading it), 0x1F7AF0 (handle,
  * 1) drops one. A patch's cache slot holds one on each decal texture its
@@ -285,8 +311,13 @@ static uint32_t roads_patch(uint32_t slot, unsigned *px_out, unsigned *pz_out)
         g_roads_on = recomp_dev_ini_int("road_meshes", 1) != 0;
         g_roads_lift = recomp_dev_ini_int("road_lift", 0);
         if (g_roads_lift < 0 || g_roads_lift > 64) g_roads_lift = 0;
-        xbox_preview_log_event("roads", "terrain hook reached: road meshes %s, lift %d", g_roads_on ? "on" : "off",
-                               g_roads_lift);
+        int bias = recomp_dev_ini_int("road_depth_bias", 16), slope = recomp_dev_ini_int("road_depth_slope", 200);
+        if (bias < 0 || bias > 0xFFFF) bias = 16;
+        if (slope < 0 || slope > 0xFFFF) slope = 200;
+        g_roads_offset = (uint32_t)bias | (uint32_t)slope << 16;
+        xbox_preview_log_event("roads", "terrain hook reached: road meshes %s, lift %d, depth offset %d units, "
+                               "slope %d.%02d", g_roads_on ? "on" : "off", g_roads_lift, bias, slope / 100,
+                               slope % 100);
     }
     if (!g_roads_on || !g_xbox_mem_offset || slot < 0x10000u || slot > 0x03FFFF00u || g_esp < 0x20000u ||
         g_esp >= 0x4000000u)
@@ -364,6 +395,8 @@ void recomp_roads_draw(uint32_t slot)
     recomp_saved_guest_cpu_context saved;
     recomp_save_guest_cpu_context(&saved);
     uint32_t stack = (saved.esp - 0x4000u) & ~15u, scratch = (saved.esp - 0x3F00u) & ~15u;
+    if (g_roads_offset)
+        roads_push_offset(stack, g_roads_offset);
     for (unsigned b = 0; b < batches; b++) {
         const uint8_t *h = s + off;
         unsigned dtex = h[0], verts = roads_u32(h + 4);
@@ -383,6 +416,8 @@ void recomp_roads_draw(uint32_t slot)
             drawn += n;
         }
     }
+    if (g_roads_offset)
+        roads_push_offset(stack, 0u);
     uint32_t stream[2] = {0, guest_u32(slot + 4u)};
     roads_guest_call(stack, 0x002105A0u, 2, stream);           /* the patch's own stream back */
     recomp_restore_guest_cpu_context(&saved);

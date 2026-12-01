@@ -1159,6 +1159,15 @@ static void apply_guest_window_clip(void)
 static void get_guest_surface_dimensions(uint32_t *logical_width, uint32_t *logical_height,
                                          uint32_t *physical_width, uint32_t *physical_height);
 
+/* Foundry road meshes (ports/mercenaries/src/road_meshes.h) lie in the
+ * terrain's own triangles' planes and fought them for depth. Their pass puts
+ * this private method (no NV097 method uses 0x1FF0) in the pushbuffer around
+ * its draws, so the offset lands in order with them: param 0 is off; otherwise
+ * bits 0-15 are a bias in depth units and bits 16-31 a slope factor in
+ * hundredths, both toward the camera, added to the guest's own offset. */
+#define FOUNDRY_ROAD_OFFSET_METHOD 0x00001FF0u
+static uint32_t g_foundry_road_offset;
+
 static void apply_guest_polygon_offset(void)
 {
     uint32_t lw, lh, pw, ph;
@@ -1182,6 +1191,15 @@ static void apply_guest_polygon_offset(void)
     memcpy(&factor, &g_pg.polygon_offset_factor, sizeof(factor));
     if (!isfinite(bias) || !isfinite(factor)) enabled = 0;
     enabled = enabled && (bias != 0.0f || factor != 0.0f);
+    if (g_foundry_road_offset && g_pg.draw_mode >= 5u) {
+        /* toward the camera: down for LESS/LESSEQUAL, up for GREATER/GEQUAL */
+        const float toward = (g_pg.depth_func == D3DCMP_GREATER ||
+                              g_pg.depth_func == D3DCMP_GREATEREQUAL) ? 1.0f : -1.0f;
+        if (!enabled) bias = factor = 0.0f;
+        bias += toward * (float)(g_foundry_road_offset & 0xFFFFu);
+        factor += toward * (float)(g_foundry_road_offset >> 16) / 100.0f;
+        enabled = 1;
+    }
     get_guest_surface_dimensions(&lw, &lh, &pw, &ph);
     /* NV2A bias is measured in integer guest Z units. Host depth is [0,1]. */
     const uint32_t zeta = (g_pg.surface_format & NV097_SET_SURFACE_FORMAT_ZETA) >> 4;
@@ -11362,6 +11380,10 @@ int pgraph_d3d11_method(int subchannel, uint32_t method, uint32_t param)
 
     case NV097_SET_POLYGON_OFFSET_BIAS:
         g_pg.polygon_offset_bias = param;
+        return 1;
+
+    case FOUNDRY_ROAD_OFFSET_METHOD:
+        g_foundry_road_offset = param;
         return 1;
 
     case NV097_SET_FRONT_POLYGON_MODE:
