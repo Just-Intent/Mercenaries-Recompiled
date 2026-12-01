@@ -21538,6 +21538,50 @@ int recomp_script_buffer_ok(uint32_t buffer, uint32_t entry)
     return 0;
 }
 
+/* 0.424: a script group's unload takes out its own entries. The loaded-
+ * script table (size 0x371B80, a power of two; values 0x371B88, keys
+ * 0x371B8C, name hashes, linear probing) takes a second script of the same
+ * name in the next free slot (0x112440 inserting with 0x1F2A60, which
+ * doesn't look for the key), and a group's unload (0x1123C0) removes each of
+ * its scripts by name (0x2077D0), the first slot holding that hash: when two
+ * loaded groups both had a script, the newer one's unload removed the older
+ * one's entry and left its own, pointing at the script it then freed. Gaza
+ * (exe c12e5dbc): after the PA HQ, foundry_contracts and sw_sk20 had such
+ * entries (text 0, "its entry ... is bad"), so the contract didn't run; the
+ * 0.360 crash after an IDF contract was likely the same. Before each
+ * removal the first slot with the name now holds the script being removed
+ * (values swapped with its own slot), so the older group's entry stays. */
+void recomp_script_table_unlink(uint32_t script)
+{
+    static unsigned said;
+    if (script < 0x10000u || script >= 0x04000000u)
+        return;
+    const uint32_t hash = guest_u32(script), size = guest_u32(0x371B80u);
+    const uint32_t values = guest_u32(0x371B88u), keys = guest_u32(0x371B8Cu);
+    if (!hash || !size || (size & (size - 1u)) || size > 0x10000u || values < 0x10000u || keys < 0x10000u)
+        return;
+    uint32_t first = 0xFFFFFFFFu, own = 0xFFFFFFFFu, i = hash & (size - 1u);
+    for (uint32_t n = 0; n < size && guest_u32(keys + 4u * i); n++, i = (i + 1u) & (size - 1u)) {
+        if (guest_u32(keys + 4u * i) != hash)
+            continue;
+        if (first == 0xFFFFFFFFu)
+            first = i;
+        if (guest_u32(values + 4u * i) == script) {
+            own = i;
+            break;
+        }
+    }
+    if (first == 0xFFFFFFFFu || own == 0xFFFFFFFFu || own == first)
+        return;
+    const uint32_t other = guest_u32(values + 4u * first);
+    memcpy(guest_ptr(values + 4u * first), &script, 4);
+    memcpy(guest_ptr(values + 4u * own), &other, 4);
+    if (said++ < 40u)
+        xbox_preview_log_event("guest-snapshot",
+            "script %08X unloaded: its group's entry was the second of its name (slot %u, the first %u); "
+            "the first, %08X, kept", hash, own, first, other);
+}
+
 /* 0.377: joints hidden after the game composes them. A vehicle's pose
  * (its matrix table at actor +0x60, 0x40 bytes a joint) is composed down a
  * chain by 0x204420 (from 0x2049A0) and 0x203D60 (from 0x204770): child =
