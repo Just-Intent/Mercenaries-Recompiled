@@ -15291,6 +15291,14 @@ PATCHES += (
     GeneratedPatch('Hidden joints after the pose 2',
         '    PUSH32(esp, 0); sub_00204420(); /* call 0x00204420 */\n\nloc_00204B12: ;\n',
         '    PUSH32(esp, 0); sub_00204420(); /* call 0x00204420 */\n    { void recomp_hidden_joints_apply(void); recomp_hidden_joints_apply(); }   /* foundry 0.377: hidden joints after the pose */\n\nloc_00204B12: ;\n'),
+    # foundry 0.443: the allied casualty (victim kind 6: its notice,
+    # interface.economyevent.alliedcasualty, and its money) is skipped while
+    # the byte at 0x87BF02 is set: Foundry_MapAlliedFines(false) on a map with
+    # "allied_fines": false, cleared before the next level loads. Moods and
+    # relations are another path and stay.
+    GeneratedPatch("No allied fines switch at 00014D1D",
+        "loc_00014D1D: ;\n    PUSH32(esp, 0x80);\n    edx = esp + 0x24;",
+        "loc_00014D1D: ;\n    if (MEM8(0x87BF02u)) goto loc_00014EC9;   /* foundry 0.443: no allied casualty fine (Foundry_MapAlliedFines) */\n    PUSH32(esp, 0x80);\n    edx = esp + 0x24;"),
     GeneratedPatch("No fines switch at 00014D5D",
         "loc_00014D5D: ;\n    eax = MEM32(esp + 0x14);\n    if (TEST_Z(eax, eax)) goto loc_00014DEE; /* je: equal / zero */",
         "loc_00014D5D: ;\n    if (MEM8(0x87BF00u) && (MEM32(esp + 0x14) || MEM32(esp + 0x1C))) goto loc_00014EC9;   /* foundry: no collateral or press fine (Foundry_MapFines) */\n    eax = MEM32(esp + 0x14);\n    if (TEST_Z(eax, eax)) goto loc_00014DEE; /* je: equal / zero */"),
