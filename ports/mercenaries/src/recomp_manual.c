@@ -21136,6 +21136,53 @@ static void recomp_d3d_snapshot(const uint32_t *prev, const uint32_t *cur, uint3
     CloseHandle(snap);
 }
 
+/* 0.457: guest memory below the image (0x0-0xFFFF) holds only the fake
+ * thread block (0x00-0x2B; 0x58 is read) and the fake Prcb fs:[0x20]
+ * points at (0xF000, zeroed). A real Xbox faults on a write there; the port
+ * doesn't, so a write through a null object pointer lands silently. Gaza's
+ * crash at a level load: guest 0x250 held CEE073A9, which D3D's device
+ * set-up (0x2903D5) read as [fs:[0x20] + 0x250] while fs:[0x20] was 0, and
+ * followed. Each millisecond: the Prcb pointer and its +0x250 put back if
+ * changed, and the first 24 changed words of the rest logged with where the
+ * game thread was, to find the null-pointer writer. */
+static void recomp_low_memory_watch(void)
+{
+    enum { LOW_FROM = 0x60u, LOW_TO = 0x10000u, LOW_WORDS = (LOW_TO - LOW_FROM) / 4u };
+    static uint32_t prev[LOW_WORDS];
+    static int have;
+    static unsigned logged;
+    const uint32_t *cur = (const uint32_t *)guest_ptr(LOW_FROM);
+    if (guest_u32(0x20u) != 0x0000F000u || guest_u32(0xF250u) != 0u) {
+        static unsigned fixed;
+        if (fixed < 24u) {
+            fixed++;
+            xbox_preview_log_event("guest-guard",
+                "low memory: fs:[0x20] held %08X and its +0x250 %08X; put back F000 and 0; the game thread was in "
+                "guest function %08X", guest_u32(0x20u), guest_u32(0xF250u), (uint32_t)g_recomp_current_func);
+        }
+        *(volatile uint32_t *)guest_ptr(0x20u) = 0x0000F000u;
+        *(volatile uint32_t *)guest_ptr(0xF250u) = 0u;
+    }
+    if (!have) { memcpy(prev, cur, sizeof(prev)); have = 1; return; }
+    if (!memcmp(prev, cur, sizeof(prev))) return;
+    for (uint32_t i = 0; i < LOW_WORDS; i++) {
+        const uint32_t now = cur[i];
+        if (now == prev[i]) continue;
+        if (logged < 24u) {
+            logged++;
+            const uint32_t end = g_recomp_recent_game_func_idx;
+            uint32_t r[8];
+            for (unsigned q = 0; q < 8u; q++) r[q] = q < end ? g_recomp_recent_game_funcs[(end - 1u - q) & 255u] : 0u;
+            xbox_preview_log_event("guest-guard",
+                "low memory: guest %X became %08X (was %08X) within the last ms, a write through a null pointer; "
+                "the game thread was in guest function %08X; last game functions %08X %08X %08X %08X %08X %08X "
+                "%08X %08X", LOW_FROM + 4u * i, now, prev[i], (uint32_t)g_recomp_current_func,
+                r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7]);
+        }
+        prev[i] = now;
+    }
+}
+
 static DWORD WINAPI recomp_d3d_sampler(LPVOID unused)
 {
     (void)unused;
@@ -21147,6 +21194,7 @@ static DWORD WINAPI recomp_d3d_sampler(LPVOID unused)
     for (;;) {
         Sleep(1);
         if ((tick++ % 100u) == 0u) recomp_alias_guard_poll();   /* 0.326 */
+        recomp_low_memory_watch();                               /* 0.457 */
         const uint32_t dev = guest_u32(0x299378u);
         if (dev < 0x00010000u || dev >= 0x04000000u - D3D_DEV_BYTES) { have_dev = 0; continue; }
         memcpy(cur, (const void *)guest_ptr(dev), D3D_DEV_BYTES);

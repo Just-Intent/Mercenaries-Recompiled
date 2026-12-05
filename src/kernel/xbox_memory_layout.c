@@ -506,11 +506,17 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
 
         /*
          * fs:[0x20] - On Xbox KPCR, this is the Prcb pointer.
-         * Game code reads [fs:[0x20] + 0x250] which on the real Xbox
-         * accesses a D3D cache structure. We set it to 0 so the read
-         * at offset 0x250 returns 0, causing the cache init to be skipped.
+         * Game code reads [fs:[0x20] + 0x250] (D3D's device set-up at
+         * 0x2903D5 and four places in 0x229xxx-0x22Bxxx) and follows it
+         * when it isn't 0. It points at a zeroed block of its own in the
+         * unused low 64 KB (Foundry): with 0 here the read landed on guest
+         * 0x250, where a write through a null object pointer (which a real
+         * Xbox faults on) left CEE073A9 and D3D's set-up crashed at a level
+         * load (Gaza, 2026-12-05). The device watch thread keeps the word
+         * at 0 and logs writes into the low 64 KB.
          */
-        MEM32_INIT(0x20, 0x00000000);
+        memset(XBOX_VA(0x0000F000u), 0, 0x800u);
+        MEM32_INIT(0x20, 0x0000F000u);
 
         /*
          * Xbox titles address XBE TLS as fs:[4] + tls_index * 4. The XAPI
