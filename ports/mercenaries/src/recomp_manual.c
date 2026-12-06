@@ -21599,6 +21599,20 @@ int recomp_script_buffer_ok(uint32_t buffer, uint32_t entry)
  * 0.360 crash after an IDF contract was likely the same. Before each
  * removal the first slot with the name now holds the script being removed
  * (values swapped with its own slot), so the older group's entry stays. */
+/* foundry 0.464: a script group's array is full (0x112440): the script
+ * isn't listed in the group (its unload won't drop its table entry), and
+ * the heap after the array isn't written. Logged once per group. */
+void recomp_script_group_full(uint32_t group, uint32_t script)
+{
+    static uint32_t last;
+    if (group == last)
+        return;
+    last = group;
+    xbox_preview_log_event("guest-snapshot", "script group %08X full (%u of %u): script %08X (hash %08X) not listed",
+                           group, guest_u32(group + 4u), guest_u32(group), script,
+                           (script >= 0x10000u && script < 0x04000000u) ? guest_u32(script) : 0u);
+}
+
 void recomp_script_table_unlink(uint32_t script)
 {
     static unsigned said;

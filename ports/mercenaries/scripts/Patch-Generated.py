@@ -15299,6 +15299,19 @@ PATCHES += (
     GeneratedPatch("No allied fines switch at 00014D1D",
         "loc_00014D1D: ;\n    PUSH32(esp, 0x80);\n    edx = esp + 0x24;",
         "loc_00014D1D: ;\n    if (MEM8(0x87BF02u)) goto loc_00014EC9;   /* foundry 0.443: no allied casualty fine (Foundry_MapAlliedFines) */\n    PUSH32(esp, 0x80);\n    edx = esp + 0x24;"),
+    # foundry 0.464: a script group (0x112240, pushed with 128 by the level
+    # and mission loads, 0x184B5x and 0x187E7x) kept its scripts in an array
+    # of that many, and 0x112440 appended each script of the load with no
+    # check: a mod map's list of 181 scripts wrote 53 pointers past it into
+    # the heap (Gaza's crash in RedMemory::Pool::Free, 0x1F6820). Retail's
+    # largest list has 107. Now 1024, and an append past the end is refused
+    # and logged.
+    GeneratedPatch('Script group holds 1024 at 0011225C',
+        'loc_0011225C: ;\n    esi = eax;\n    eax = MEM32(esp + 0x14);\n',
+        "loc_0011225C: ;\n    esi = eax;\n    eax = MEM32(esp + 0x14);\n    if (eax < 0x400u) eax = 0x400u;   /* foundry 0.464: a script group holds 1024 (retail's callers ask 128; a mod map's list loads more) */\n"),
+    GeneratedPatch('Script group append checked at 001124A4',
+        'loc_001124A4: ;\n    eax = MEM32(0x371B7C);\n    ecx = MEM32(eax + 4);\n    edx = MEM32(eax + 8);\n    MEM32(edx + ecx * 4) = esi;\n    eax = MEM32(0x371B7C);\n    MEM32(eax + 4) = MEM32(eax + 4) + 1;\n',
+        "loc_001124A4: ;\n    eax = MEM32(0x371B7C);\n    ecx = MEM32(eax + 4);\n    edx = MEM32(eax + 8);\n    if (ecx < MEM32(eax)) { MEM32(edx + ecx * 4) = esi; MEM32(eax + 4) = ecx + 1; }\n    else { void recomp_script_group_full(uint32_t, uint32_t); recomp_script_group_full(eax, esi); }   /* foundry 0.464: never past the group's array */\n    eax = MEM32(0x371B7C);\n"),
     GeneratedPatch("No fines switch at 00014D5D",
         "loc_00014D5D: ;\n    eax = MEM32(esp + 0x14);\n    if (TEST_Z(eax, eax)) goto loc_00014DEE; /* je: equal / zero */",
         "loc_00014D5D: ;\n    if (MEM8(0x87BF00u) && (MEM32(esp + 0x14) || MEM32(esp + 0x1C))) goto loc_00014EC9;   /* foundry: no collateral or press fine (Foundry_MapFines) */\n    eax = MEM32(esp + 0x14);\n    if (TEST_Z(eax, eax)) goto loc_00014DEE; /* je: equal / zero */"),
