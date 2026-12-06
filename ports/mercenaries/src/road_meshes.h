@@ -25,7 +25,10 @@
  * developer.ini [Developer] road_meshes=0 turns it off; road_lift=N raises
  * every vertex N more height steps (default 0); road_depth_bias (depth units,
  * default 16) and road_depth_slope (hundredths, default 200) set the meshes'
- * depth offset (0.420), both 0 for none. */
+ * depth offset (0.420), both 0 for none. road_tint=1 (0.458) draws every
+ * road-mesh triangle in a flat colour (roads magenta, junction surfaces and
+ * pieces cyan; the textures' alpha kept), to tell a fault inside the drawn
+ * meshes (a texture, its small mips) from ground they don't cover. */
 #ifndef MERC_ROAD_MESHES_H
 #define MERC_ROAD_MESHES_H
 
@@ -55,7 +58,8 @@ static float roads_gf(uint32_t a) { float v; memcpy(&v, guest_ptr(a), 4); return
 static uint8_t *g_roads_file;
 static size_t g_roads_file_size;
 static int g_roads_file_tried;
-static int g_roads_on = -1, g_roads_lift;
+static int g_roads_on = -1, g_roads_lift, g_roads_tint;
+static uint32_t g_roads_tint_colour;
 static uint32_t g_roads_map;               /* the patch records the choice below was made for */
 static const uint8_t *g_roads_section;     /* this map's section, or NULL */
 static uint32_t *g_roads_index;            /* per patch: offset of its record in the section, 0 none */
@@ -218,7 +222,10 @@ static void roads_vertex(const uint8_t *in, int px, int pz, uint8_t *out)
     int16_t u = (int16_t)roads_u16(in + 8), v = (int16_t)roads_u16(in + 10);
     memcpy(out, w, 6);
     memset(out + 6, 0, 2);
-    memcpy(out + 8, in + 12, 4);                 /* colour */
+    if (g_roads_tint)
+        memcpy(out + 8, &g_roads_tint_colour, 4);
+    else
+        memcpy(out + 8, in + 12, 4);             /* colour */
     int16_t uv[2] = {u, (int16_t)-v};
     memcpy(out + 12, uv, 4);
 }
@@ -311,13 +318,14 @@ static uint32_t roads_patch(uint32_t slot, unsigned *px_out, unsigned *pz_out)
         g_roads_on = recomp_dev_ini_int("road_meshes", 1) != 0;
         g_roads_lift = recomp_dev_ini_int("road_lift", 0);
         if (g_roads_lift < 0 || g_roads_lift > 64) g_roads_lift = 0;
+        g_roads_tint = recomp_dev_ini_int("road_tint", 0) != 0;
         int bias = recomp_dev_ini_int("road_depth_bias", 16), slope = recomp_dev_ini_int("road_depth_slope", 200);
         if (bias < 0 || bias > 0xFFFF) bias = 16;
         if (slope < 0 || slope > 0xFFFF) slope = 200;
         g_roads_offset = (uint32_t)bias | (uint32_t)slope << 16;
         xbox_preview_log_event("roads", "terrain hook reached: road meshes %s, lift %d, depth offset %d units, "
-                               "slope %d.%02d", g_roads_on ? "on" : "off", g_roads_lift, bias, slope / 100,
-                               slope % 100);
+                               "slope %d.%02d%s", g_roads_on ? "on" : "off", g_roads_lift, bias, slope / 100,
+                               slope % 100, g_roads_tint ? ", tinted (road_tint=1)" : "");
     }
     if (!g_roads_on || !g_xbox_mem_offset || slot < 0x10000u || slot > 0x03FFFF00u || g_esp < 0x20000u ||
         g_esp >= 0x4000000u)
@@ -400,6 +408,7 @@ void recomp_roads_draw(uint32_t slot)
     for (unsigned b = 0; b < batches; b++) {
         const uint8_t *h = s + off;
         unsigned dtex = h[0], verts = roads_u32(h + 4);
+        g_roads_tint_colour = h[1] >= 4u ? 0xFF00FFFFu : 0xFFFF00FFu;      /* road_tint: junctions cyan */
         const uint8_t *v = h + 8;
         off += 8 + verts * 16u;
         uint32_t tex = dtex < 16 ? guest_u32(ROADS_DTEX + 4u * dtex) : 0;
