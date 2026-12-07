@@ -21609,6 +21609,21 @@ int recomp_script_buffer_ok(uint32_t buffer, uint32_t entry)
 /* foundry 0.464: a script group's array is full (0x112440): the script
  * isn't listed in the group (its unload won't drop its table entry), and
  * the heap after the array isn't written. Logged once per group. */
+/* foundry 0.467: the named-object table is full (0x1EC100): a level has
+ * loaded 2047 named objects, and this one is left out of the table (a
+ * script can't find it by name) rather than spinning for ever looking for
+ * an empty slot. Logged for the first 8 left out. */
+void recomp_name_table_full(uint32_t object, uint32_t name, uint32_t count)
+{
+    static unsigned shown;
+    if (shown >= 8u)
+        return;
+    shown++;
+    xbox_preview_log_event("guest-snapshot", "named-object table full (%u of 2047): object %08X (name hash %08X) left out; make scenery and crowds unnamed",
+                           count, object, name);
+    fprintf(stderr, "[NAME-TABLE] full (%u of 2047): an object left out of the named-object table\n", count);
+}
+
 void recomp_script_group_full(uint32_t group, uint32_t script)
 {
     static uint32_t last;

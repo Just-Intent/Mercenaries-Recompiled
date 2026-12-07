@@ -15306,6 +15306,14 @@ PATCHES += (
     # the heap (Gaza's crash in RedMemory::Pool::Free, 0x1F6820). Retail's
     # largest list has 107. Now 1024, and an append past the end is refused
     # and logged.
+    # foundry 0.467: the named-object table (2048 slots at 0x63FD70, values
+    # 0x63DD70, count 0x63DD68) is filled by 0x1EC100 for each named object a
+    # layer loads; its find and add (0x1F2A20, 0x1F2A60) probe until an empty
+    # slot, so the 2048th name spun for ever (Gaza's map, 2026-12-06, hung in
+    # WorldLayer_LoadObjects). A name past 2047 is now left out and logged.
+    GeneratedPatch('Named-object table keeps a slot free at 001EC143',
+        'loc_001EC143: ;\n    PUSH32(esp, 0x7FF);\n    PUSH32(esp, 0x63FD70);\n    PUSH32(esp, esi);\n    PUSH32(esp, 0); sub_001F2A60(); /* call 0x001F2A60 */\n',
+        'loc_001EC143: ;\n    if (MEM32(0x63DD68) >= 0x7FFu) {   /* foundry 0.467: the named-object table keeps a slot empty (its find and add probe to one) */\n        void recomp_name_table_full(uint32_t, uint32_t, uint32_t); recomp_name_table_full(edi, esi, MEM32(0x63DD68));\n        goto loc_001EC16B;\n    }\n    PUSH32(esp, 0x7FF);\n    PUSH32(esp, 0x63FD70);\n    PUSH32(esp, esi);\n    PUSH32(esp, 0); sub_001F2A60(); /* call 0x001F2A60 */\n'),
     GeneratedPatch('Script group holds 1024 at 0011225C',
         'loc_0011225C: ;\n    esi = eax;\n    eax = MEM32(esp + 0x14);\n',
         "loc_0011225C: ;\n    esi = eax;\n    eax = MEM32(esp + 0x14);\n    if (eax < 0x400u) eax = 0x400u;   /* foundry 0.464: a script group holds 1024 (retail's callers ask 128; a mod map's list loads more) */\n"),
