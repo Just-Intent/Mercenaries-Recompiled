@@ -15320,6 +15320,16 @@ PATCHES += (
     GeneratedPatch('Script group append checked at 001124A4',
         'loc_001124A4: ;\n    eax = MEM32(0x371B7C);\n    ecx = MEM32(eax + 4);\n    edx = MEM32(eax + 8);\n    MEM32(edx + ecx * 4) = esi;\n    eax = MEM32(0x371B7C);\n    MEM32(eax + 4) = MEM32(eax + 4) + 1;\n',
         "loc_001124A4: ;\n    eax = MEM32(0x371B7C);\n    ecx = MEM32(eax + 4);\n    edx = MEM32(eax + 8);\n    if (ecx < MEM32(eax)) { MEM32(edx + ecx * 4) = esi; MEM32(eax + 4) = ecx + 1; }\n    else { void recomp_script_group_full(uint32_t, uint32_t); recomp_script_group_full(eax, esi); }   /* foundry 0.464: never past the group's array */\n    eax = MEM32(0x371B7C);\n"),
+    # Foundry 0.469: a speaker's portrait in retail's video-portrait box while a
+    # voiced subtitle shows (recomp_subtitle_portrait: the bank's
+    # interface.subtitleportrait text names the texture), at both of the
+    # subtitle queue's starts.
+    GeneratedPatch('Subtitle portrait at 0010A869',
+        'loc_0010A869: ;\n    (void)0; /* cmp LO8(eax), LO8(ebx) - flags set for next jcc */\n    ecx = MEM32(esi + 0x78);\n',
+        'loc_0010A869: ;\n    if (LO8(eax)) { void recomp_subtitle_portrait(uint32_t, float); uint32_t _pe = eax; recomp_subtitle_portrait(MEM32(esi + 0x50), MEMF(esi + 0x78)); eax = _pe; }   /* foundry 0.469 */\n    (void)0; /* cmp LO8(eax), LO8(ebx) - flags set for next jcc */\n    ecx = MEM32(esi + 0x78);\n'),
+    GeneratedPatch('Subtitle portrait at 0010A8EB',
+        'loc_0010A8EB: ;\n    (void)0; /* cmp LO8(eax), LO8(ebx) - flags set for next jcc */\n    ecx = MEM32(esi + 0x78);\n',
+        'loc_0010A8EB: ;\n    if (LO8(eax)) { void recomp_subtitle_portrait(uint32_t, float); uint32_t _pe = eax; recomp_subtitle_portrait(MEM32(esi + 0x50), MEMF(esi + 0x78)); eax = _pe; }   /* foundry 0.469 */\n    (void)0; /* cmp LO8(eax), LO8(ebx) - flags set for next jcc */\n    ecx = MEM32(esi + 0x78);\n'),
     GeneratedPatch("No fines switch at 00014D5D",
         "loc_00014D5D: ;\n    eax = MEM32(esp + 0x14);\n    if (TEST_Z(eax, eax)) goto loc_00014DEE; /* je: equal / zero */",
         "loc_00014D5D: ;\n    if (MEM8(0x87BF00u) && (MEM32(esp + 0x14) || MEM32(esp + 0x1C))) goto loc_00014EC9;   /* foundry: no collateral or press fine (Foundry_MapFines) */\n    eax = MEM32(esp + 0x14);\n    if (TEST_Z(eax, eax)) goto loc_00014DEE; /* je: equal / zero */"),

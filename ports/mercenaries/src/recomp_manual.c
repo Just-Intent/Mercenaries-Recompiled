@@ -21624,6 +21624,58 @@ void recomp_name_table_full(uint32_t object, uint32_t name, uint32_t count)
     fprintf(stderr, "[NAME-TABLE] full (%u of 2047): an object left out of the named-object table\n", count);
 }
 
+/* foundry 0.469: a speaker's portrait beside a voiced subtitle. The HUD's
+ * subtitle queue (0x10A7D0) starts a voiced line through 0xF5B80, which names
+ * the speaker from interface.subtitlename.<the cue's bank>. When the text has
+ * interface.subtitleportrait.<bank> too (a mod's map text: a texture name),
+ * that texture goes in retail's own video-portrait box (Ui_DisplayLeftVideoPortrait:
+ * 0x101250 on the box at 0x362100, drawn 64x64 under hud_noise) for the
+ * subtitle's time. The lookups are the game's: HashName (0x1F29F0), the text
+ * registry (0x121650 on MEM32(0x413FC0)) and StringTable_GetAscii (0x1211B0). */
+void recomp_subtitle_portrait(uint32_t cue, float seconds)
+{
+    static unsigned logged;
+    uint32_t scratch, bytes, eax, edx, args[4], hash, reg;
+    double st0;
+    char error[128], bank[24], *key, *out;
+    const char *name;
+    unsigned i;
+
+    if (!cue || cue < 0x10000u || cue >= 0x04000000u || !recomp_plugin_guest_scratch(&scratch, &bytes))
+        return;
+    name = (const char *)guest_ptr(cue);
+    for (i = 0; i < sizeof(bank) - 1u && name[i] && name[i] != '.'; i++)
+        bank[i] = name[i];
+    bank[i] = 0;
+    if (!i || name[i] != '.')
+        return;
+    key = (char *)guest_ptr(scratch);
+    out = (char *)guest_ptr(scratch + 0x100u);
+    snprintf(key, 0x100u, "interface.subtitleportrait.%s", bank);
+    memset(out, 0, 0x60u);
+    args[0] = scratch;
+    if (!recomp_plugin_call_guest(0x1F29F0u, 0u, args, 1u, &hash, &edx, &st0, error, sizeof(error)))
+        return;
+    args[0] = guest_u32(0x413FC0u);
+    if (!recomp_plugin_call_guest(0x121650u, 0u, args, 1u, &reg, &edx, &st0, error, sizeof(error)) || !reg)
+        return;
+    args[0] = hash; args[1] = scratch + 0x100u; args[2] = 0x40u;
+    if (!recomp_plugin_call_guest(0x1211B0u, reg, args, 3u, &eax, &edx, &st0, error, sizeof(error)) ||
+        !(eax & 0xFFu) || !out[0])
+        return;
+    if (!(seconds >= 0.5f && seconds <= 30.0f))
+        seconds = 5.0f;
+    *(char *)guest_ptr(scratch + 0x180u) = 0;   /* no text in the box: the subtitle shows it */
+    args[0] = scratch + 0x100u; args[1] = scratch + 0x180u;
+    memcpy(&args[2], &seconds, 4u);
+    args[3] = 0u;                               /* the left box */
+    recomp_plugin_call_guest(0x101250u, 0x362100u, args, 4u, &eax, &edx, &st0, error, sizeof(error));
+    if (logged < 16u) {
+        logged++;
+        xbox_preview_log_event("guest-snapshot", "subtitle portrait: %s for %.1f s (bank %s)", out, seconds, bank);
+    }
+}
+
 void recomp_script_group_full(uint32_t group, uint32_t script)
 {
     static uint32_t last;
