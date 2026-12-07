@@ -20532,6 +20532,7 @@ void recomp_scribble_load(uint32_t self, uint32_t src)
  * that position's x set to 0, so a pair draws as one tyre and still spins and
  * steers. A position too far out to be in the vehicle's frame is left. */
 #define RECOMP_CENTRE_WHEELS 0x87BF40u
+#define RECOMP_CENTRE_WHEEL_NEAR 0.4f   /* 0.466: a wheel further out than this keeps its place */
 void recomp_wheel_centre(uint32_t vehicle, uint32_t pos)
 {
     static unsigned logged;
@@ -20612,9 +20613,15 @@ void recomp_wheel_centre(uint32_t vehicle, uint32_t pos)
                 xbox_preview_log_event("guest-snapshot",
                     "wheel centre on: vehicle %08X wheel at (%.2f, %.2f, %.2f), vehicle at (%.2f, %.2f, %.2f), right axis (%.3f, %.3f, %.3f) |r|^2 %.3f, sideways %.3f m%s",
                     vehicle, w[0], w[1], w[2], o[0], o[1], o[2], r[0], r[1], r[2], rr, d,
-                    (rr > 0.25f && rr < 4.0f && fabsf(d) < 4.0f) ? ", taken off" : ", left (not a rotation, or too far)");
+                    (rr > 0.25f && rr < 4.0f && fabsf(d) < RECOMP_CENTRE_WHEEL_NEAR) ? ", taken off"
+                    : (rr > 0.25f && rr < 4.0f && fabsf(d) < 4.0f) ? ", left (a wide pair)" : ", left (not a rotation, or too far)");
         }
         if (!(rr > 0.25f && rr < 4.0f))
+            return;
+        /* 0.466: only a wheel near the centre line (a bike's pair at +-0.22)
+         * is drawn on it; a wide pair stays apart (Gaza's tuk-tuk: one front
+         * tyre, its two physics wheels at +-0.22, and its rear pair at +-0.55) */
+        if (fabsf(d) >= RECOMP_CENTRE_WHEEL_NEAR && fabsf(d) < 4.0f)
             return;
         if (!(fabsf(d) < 4.0f)) {
             if (logged < 4u) {
