@@ -22472,18 +22472,67 @@ int recomp_ownerless_damage(uint32_t rec, uint32_t victim)
         const uint32_t e = RECOMP_OWNERLESS_ZONES + 4u + 16u * i;
         const float zx = guest_f32(e), zz = guest_f32(e + 4u), r2 = guest_f32(e + 8u);
         if ((x - zx) * (x - zx) + (z - zz) * (z - zz) <= r2) {
-            const int nobody = !attacker || type == 0x18u;
+            /* 0.487: a zone's 4th word set (Foundry_OwnerlessZone(..., true): a
+             * mission's mortar strike): all damage there, whoever's */
+            const int nobody = guest_u32(e + 12u) != 0 || !attacker || type == 0x18u;
             static unsigned said;
             if (said < 40u) {
                 said++;
                 xbox_preview_log_event("strike", "damage in ownerless zone %u at %.0f, %.0f: type %X, attacker %08X, "
                                        "victim %08X: %s", i, x, z, type, attacker, victim,
-                                       nobody ? "nobody's" : "kept (not an explosion)");
+                                       nobody ? "nobody's" : "kept (not an explosion, attacker named)");
             }
             return nobody;
         }
     }
     return 0;
+}
+
+/* foundry 0.487: every change of a faction's mood toward the player (the
+ * relation table at 0x323338: value (a, b) at + 0x1C + 4 (8a + b), set only
+ * through 0x95DD0) is logged with its cause. The callers of the setter and
+ * of the adder 0x95E70 tag themselves first (g_recomp_mood_cause = their
+ * address): 0x128E0 a kill (with the victim and attacker 0x14720 noted),
+ * 0x118280 / 0x118210 a script's Faction adjust / set, others the engine. */
+uint32_t g_recomp_mood_cause;
+static uint32_t g_mood_victim, g_mood_attacker;
+void recomp_mood_kill_note(uint32_t victim, uint32_t attacker)
+{
+    g_mood_victim = victim;
+    g_mood_attacker = attacker;
+}
+static const char *recomp_mood_faction(uint32_t f)
+{
+    static const char *const n[8] = {"none", "prokat", "nk", "sk", "mafia", "china", "allies", "civ"};
+    return f < 8u ? n[f] : "?";
+}
+void recomp_mood_set_log(uint32_t table, uint32_t a, uint32_t b, float value)
+{
+    const uint32_t cause = g_recomp_mood_cause;
+    g_recomp_mood_cause = 0;
+    if (a >= 8u || b >= 8u || a == b || (a != 1u && b != 1u) || table != 0x323338u)
+        return;
+    const float old = guest_f32(table + 0x1Cu + 4u * (8u * a + b));
+    if (old == value)
+        return;
+    static unsigned said;
+    if (said >= 1000u)
+        return;
+    said++;
+    const char *what = cause == 0x128E0u ? "a kill" : cause == 0x118280u ? "a script's Faction adjust"
+                     : cause == 0x118210u ? "a script's Faction set" : cause ? "the engine" : "untagged";
+    char extra[256] = "";
+    if (cause == 0x128E0u) {
+        const uint32_t v = g_mood_victim, k = g_mood_attacker;
+        const int vok = recomp_guard_guest_span(v, 0xF0u), kok = recomp_guard_guest_span(k, 4u);
+        snprintf(extra, sizeof(extra), "; victim %08X (vtable %08X) at %.0f, %.0f, attacker %08X (%s), "
+                 "ownerless zones live %u", v, vok ? guest_u32(v) : 0u, vok ? guest_f32(v + 0xE0u) : 0.0f,
+                 vok ? guest_f32(v + 0xE8u) : 0.0f, k,
+                 !k ? "none" : kok && guest_u32(k) == 0x2E32B8u ? "the player" : "another actor",
+                 guest_u32(RECOMP_OWNERLESS_ZONES) <= 7u ? guest_u32(RECOMP_OWNERLESS_ZONES) : 0u);
+    }
+    xbox_preview_log_event("mood", "%s toward %s: %.3f to %.3f (%+.3f), cause %s (%05X)%s", recomp_mood_faction(a),
+                           recomp_mood_faction(b), old, value, value - old, what, cause, extra);
 }
 
 /* foundry 0.483: a map's civilian-death mood scale (Gaza: "IDF mood SHOULD
@@ -22496,6 +22545,7 @@ int recomp_ownerless_damage(uint32_t rec, uint32_t victim)
  * first kills it sees, to check the masks in game. */
 float recomp_kill_mood(uint32_t fid, uint32_t victim_mask, float delta)
 {
+    g_recomp_mood_cause = 0x128E0u;   /* 0.487: the Adjust that follows is a kill's */
     static unsigned said;
     float out = delta;
     if (guest_u8(0x87BF05u) && (victim_mask & 0x80u) && fid < 8u) {
