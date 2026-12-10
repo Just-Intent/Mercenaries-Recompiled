@@ -21852,6 +21852,7 @@ double recomp_ai_budget(void)
  * frame before). Counted in the 5 s 'ai:' line. */
 static double g_ai_last_ms;
 static float g_ai_player_x, g_ai_player_z;
+static uint32_t g_ai_player_actor;
 static int g_ai_player_seen;
 static unsigned g_ai_kept_under, g_ai_kept_near, g_ai_let_slow;
 int recomp_ai_keep_full(uint32_t ai, uint32_t state)
@@ -21864,6 +21865,7 @@ int recomp_ai_keep_full(uint32_t ai, uint32_t state)
         g_ai_player_x = guest_f32(actor + 0xE0u);
         g_ai_player_z = guest_f32(actor + 0xE8u);
         g_ai_player_seen = 1;
+        g_ai_player_actor = actor;
     }
     if (state == 2u)
         return 0;
@@ -22528,7 +22530,53 @@ int recomp_guard_world_state_lookup(uint32_t s, uint32_t record, uint32_t table,
  * In a zone, damage with no attacker (+0x30 0) or explosion damage (type
  * +0x00 0x18, whoever the attacker: a strike may carry an owner) is nobody's.
  * Logs each kind seen in a zone (first 40). */
+/* foundry 0.493: damage the player did (Gaza: a fail condition "attacked",
+ * when the player, not an attitude change, turns on a party). Each hit whose
+ * attacker is the player (HumanPlayer, vtable 0x2E32B8) or, with the player
+ * seated, an actor within 10 m of them (the vehicle they drive or gun) goes
+ * in a ring at 0x87BE80: the hit count so far, then 15 (victim, count) pairs.
+ * Foundry Console's Foundry_PlayerHit(actor, since) reads it; each level
+ * load clears it. Hits inside an ownerless zone made nobody's aren't noted. */
+#define RECOMP_PLAYER_HITS 0x87BE80u
+static void recomp_player_hit_note(uint32_t rec, uint32_t victim)
+{
+    const uint32_t attacker = guest_u32(rec + 0x30u);
+    if (!attacker || attacker == victim || !recomp_guard_guest_span(attacker, 0xF0u))
+        return;
+    const char *how = NULL;
+    if (guest_u32(attacker) == 0x2E32B8u)
+        how = "the player";
+    else if (g_ai_player_actor && recomp_guard_guest_span(g_ai_player_actor, 0x76Cu) &&
+             guest_u32(g_ai_player_actor) == 0x2E32B8u && guest_u32(g_ai_player_actor + 0x768u)) {
+        const float dx = guest_f32(attacker + 0xE0u) - guest_f32(g_ai_player_actor + 0xE0u),
+                    dz = guest_f32(attacker + 0xE8u) - guest_f32(g_ai_player_actor + 0xE8u);
+        if (dx * dx + dz * dz < 100.0f)
+            how = "the player's vehicle (seated, within 10 m)";
+    }
+    if (!how)
+        return;
+    const uint32_t count = guest_u32(RECOMP_PLAYER_HITS) + 1u, slot = RECOMP_PLAYER_HITS + 4u + 8u * (count % 15u);
+    *(volatile uint32_t *)guest_ptr(slot) = victim;
+    *(volatile uint32_t *)guest_ptr(slot + 4u) = count;
+    *(volatile uint32_t *)guest_ptr(RECOMP_PLAYER_HITS) = count;
+    static unsigned said;
+    if (said < 200u) {
+        said++;
+        xbox_preview_log_sample("damage", "hit %u by %s (attacker %08X, type %X): victim %08X (vtable %08X, "
+                                "template %08X)", count, how, attacker, guest_u32(rec), victim, guest_u32(victim),
+                                recomp_actor_template_name(victim));
+    }
+}
+
+static int recomp_ownerless_check(uint32_t rec, uint32_t victim);
 int recomp_ownerless_damage(uint32_t rec, uint32_t victim)
+{
+    const int nobody = recomp_ownerless_check(rec, victim);
+    if (!nobody && recomp_guard_guest_span(rec, 0x34u) && recomp_guard_guest_span(victim, 0xF0u))
+        recomp_player_hit_note(rec, victim);
+    return nobody;
+}
+static int recomp_ownerless_check(uint32_t rec, uint32_t victim)
 {
     const uint32_t n = guest_u32(RECOMP_OWNERLESS_ZONES);
     if (!n || n > 7u || !recomp_guard_guest_span(rec, 0x34u) || !recomp_guard_guest_span(victim, 0xF0u))
