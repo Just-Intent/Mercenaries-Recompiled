@@ -22209,6 +22209,13 @@ uint32_t g_recomp_strike_obj;
 int recomp_strike_far(uint32_t human)
 {
     const uint32_t s = g_recomp_strike_obj;
+    /* foundry 0.474: a map without the player's airstrike reaction (the byte
+     * at 0x87BF04: Foundry_MapAirstrikeReaction(false)): the player (HumanPlayer
+     * vtable 0x2E32B8) doesn't play fb_upright_airstrikereact, so neither the
+     * duck nor its root-motion slowdown nor the camera's and HUD's
+     * priority-48 effects. Other humans react as before. */
+    if (guest_u8(0x87BF04u) && recomp_guard_guest_span(human, 4u) && guest_u32(human) == 0x2E32B8u)
+        return 1;
     if (!s || !recomp_guard_guest_span(s, 0x14u) || !recomp_guard_guest_span(human, 0x14u))
         return 0;
     float a[3], b[3];
