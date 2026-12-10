@@ -22430,3 +22430,69 @@ int recomp_guard_world_state_lookup(uint32_t s, uint32_t record, uint32_t table,
             record, table, v);
     return 1;
 }
+
+/* foundry 0.483: ownerless world strikes (Gaza: "I'm losing faction mood for
+ * airstrikes I didn't call"). No explosion's damage record names an attacker
+ * (0xB5E60 and 0xB6270 write 0 at +0x30), so the base TakeDamage 0x14720
+ * guesses one from the stimulus list (0x141E0) and charges that guess the
+ * grudge, the witnesses' grudges, the kill's mood (0x128E0) and the "hurt by
+ * the player" bit the fines read. Foundry Console's Foundry_OwnerlessZone(x,
+ * z, radius, seconds) lists zones at 0x87BE00 (count, then up to 7 of
+ * {float x, float z, float radius squared, 0}; it takes each off when its
+ * time is up, and all on each level load); damage without an attacker whose
+ * position (+0x20) lies in one gets no guess: it's nobody's. */
+#define RECOMP_OWNERLESS_ZONES 0x87BE00u
+int recomp_ownerless_damage(uint32_t rec, uint32_t victim)
+{
+    (void)victim;
+    const uint32_t n = guest_u32(RECOMP_OWNERLESS_ZONES);
+    if (!n || n > 7u || !recomp_guard_guest_span(rec, 0x34u) || guest_u32(rec + 0x30u))
+        return 0;
+    float x, z;
+    uint32_t u = guest_u32(rec + 0x20u), w = guest_u32(rec + 0x28u);
+    memcpy(&x, &u, 4);
+    memcpy(&z, &w, 4);
+    for (uint32_t i = 0; i < n; i++) {
+        const uint32_t e = RECOMP_OWNERLESS_ZONES + 4u + 16u * i;
+        float zx, zz, r2;
+        uint32_t a = guest_u32(e), b = guest_u32(e + 4u), c = guest_u32(e + 8u);
+        memcpy(&zx, &a, 4);
+        memcpy(&zz, &b, 4);
+        memcpy(&r2, &c, 4);
+        if ((x - zx) * (x - zx) + (z - zz) * (z - zz) <= r2) {
+            static unsigned said;
+            if (said < 12u) {
+                said++;
+                xbox_preview_log_event("strike", "ownerless damage at %.0f, %.0f (zone %u): nobody's", x, z, i);
+            }
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* foundry 0.483: a map's civilian-death mood scale (Gaza: "IDF mood SHOULD
+ * NOT decrease when I kill civilians"). A kill the player made changes each
+ * of four factions' moods (0x128E0: the table at 0x2DBEBC, faction ids 6
+ * allies, 3 sk, 4 mafia, 5 china) by the victim's template's mood_* x 0.01,
+ * whatever the relations grid says. While the byte at 0x87BF05 is set
+ * (Foundry_MapCivilianMood), a civilian victim's (faction mask bit 7, civ)
+ * change to faction f is scaled by the float at 0x87BF10 + 4 f. Logs the
+ * first kills it sees, to check the masks in game. */
+float recomp_kill_mood(uint32_t fid, uint32_t victim_mask, float delta)
+{
+    static unsigned said;
+    float out = delta;
+    if (guest_u8(0x87BF05u) && (victim_mask & 0x80u) && fid < 8u) {
+        uint32_t s = guest_u32(0x87BF10u + 4u * fid);
+        float k;
+        memcpy(&k, &s, 4);
+        out = delta * k;
+    }
+    if (said < 24u && delta != 0.0f) {
+        said++;
+        xbox_preview_log_event("mood", "kill: faction %u's mood %+.3f (victim mask %02X)%s", fid, out, victim_mask,
+                               out != delta ? ", scaled by the map" : "");
+    }
+    return out;
+}

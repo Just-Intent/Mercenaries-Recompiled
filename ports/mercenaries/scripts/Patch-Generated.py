@@ -15376,6 +15376,17 @@ PATCHES += (
     GeneratedPatch('Subtitle portrait at 0010A8EB',
         'loc_0010A8EB: ;\n    (void)0; /* cmp LO8(eax), LO8(ebx) - flags set for next jcc */\n    ecx = MEM32(esi + 0x78);\n',
         'loc_0010A8EB: ;\n    if (LO8(eax)) { void recomp_subtitle_portrait(uint32_t, float); uint32_t _pe = eax; recomp_subtitle_portrait(MEM32(esi + 0x50), MEMF(esi + 0x78)); eax = _pe; }   /* foundry 0.469 */\n    (void)0; /* cmp LO8(eax), LO8(ebx) - flags set for next jcc */\n    ecx = MEM32(esi + 0x78);\n'),
+    # Foundry 0.483: an ownerless world strike's damage (recomp_ownerless_damage:
+    # no attacker, inside a Foundry_OwnerlessZone) skips the blame guess, so no
+    # grudge, witness grudge, kill mood or "hurt by the player" bit for it.
+    GeneratedPatch('Ownerless strike damage at 000147AD',
+        'loc_000147AD: ;\n    eax = MEM32(esp + 0x1C);\n    (void)0; /* test eax, eax - flags set for next jcc */\n    ebp = MEM32(edi + 0x30);\n    if (TEST_Z(eax, eax)) goto loc_00014801; /* je: equal / zero */\n',
+        'loc_000147AD: ;\n    eax = MEM32(esp + 0x1C);\n    (void)0; /* test eax, eax - flags set for next jcc */\n    ebp = MEM32(edi + 0x30);\n    { int recomp_ownerless_damage(uint32_t, uint32_t); if (!ebp && recomp_ownerless_damage(edi, esi)) goto loc_00014801; }   /* foundry 0.483: nobody\'s */\n    if (TEST_Z(eax, eax)) goto loc_00014801; /* je: equal / zero */\n'),
+    # Foundry 0.483: a map's civilian-death mood scale per faction (0x87BF05,
+    # 0x87BF10 + 4 x faction id; recomp_kill_mood).
+    GeneratedPatch('Civilian kill mood scale at 00012933',
+        'loc_00012933: ;\n    eax = MEM32(esp + 0x18);\n    edx = MEM32(esp + 0x14);\n',
+        'loc_00012933: ;\n    { float recomp_kill_mood(uint32_t, uint32_t, float); MEMF(esp + 0x18) = recomp_kill_mood(ecx, MEM32(esp + 0x1C), MEMF(esp + 0x18)); }   /* foundry 0.483 */\n    eax = MEM32(esp + 0x18);\n    edx = MEM32(esp + 0x14);\n'),
     GeneratedPatch("No fines switch at 00014D5D",
         "loc_00014D5D: ;\n    eax = MEM32(esp + 0x14);\n    if (TEST_Z(eax, eax)) goto loc_00014DEE; /* je: equal / zero */",
         "loc_00014D5D: ;\n    if (MEM8(0x87BF00u) && (MEM32(esp + 0x14) || MEM32(esp + 0x1C))) goto loc_00014EC9;   /* foundry: no collateral or press fine (Foundry_MapFines) */\n    eax = MEM32(esp + 0x14);\n    if (TEST_Z(eax, eax)) goto loc_00014DEE; /* je: equal / zero */"),
