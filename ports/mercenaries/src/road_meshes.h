@@ -310,7 +310,7 @@ static void roads_hold(void)
             if (handle) {
                 roads_manager(0x001F7A70u, handle);
                 g_roads_held[g_roads_held_count++] = handle;
-                xbox_preview_log_event("roads", "pinned decal texture slot %u (handle %08X)", t, handle);
+                xbox_preview_log_sample("roads", "pinned decal texture slot %u (handle %08X)", t, handle);
             }
         }
     }
@@ -373,18 +373,77 @@ static void roads_check_held(int again)
         unsigned state = e ? roads_g8(e + 0x20u) : 0xFFu, refs = e ? roads_g16(e + 0x1Au) : 0;
         if (again && g_roads_state_lines < 400u) {
             g_roads_state_lines++;
-            xbox_preview_log_event("roads", "world drawn again: decal texture slot %u handle %08X entry %08X "
+            xbox_preview_log_sample("roads", "world drawn again: decal texture slot %u handle %08X entry %08X "
                                    "data %08X state %u level-1 refs %u%s", t, h, e, data, state, refs,
                                    e && !data ? " (freed)" : "");
         }
         if (e && !data && state == 4u) {
             g_roads_repins++;
             if (g_roads_repins <= 200u)
-                xbox_preview_log_event("roads", "decal texture slot %u (handle %08X) freed (state %u, %u refs): "
+                xbox_preview_log_sample("roads", "decal texture slot %u (handle %08X) freed (state %u, %u refs): "
                                        "holding it again (re-pin %u)", t, h, state, refs, g_roads_repins);
             roads_manager(0x001F7AF0u, h);
             roads_manager(0x001F7A70u, h);
         }
+    }
+}
+
+/* 0.487: after a state change frees the loaded textures (0x179680; Gaza:
+ * the HQ leader drawn with a black face), the whole manager table is looked
+ * at 5 s and 20 s on: how many entries, how many loaded, and the handles of
+ * those still referenced (a u16 at + 0x18 .. + 0x1E) but freed (data 0,
+ * state 4), which draw with whatever texture is bound. Log only: reloading
+ * them all could undo the memory the flush frees on purpose. */
+uint64_t g_recomp_tex_flush_ms;
+static unsigned g_recomp_tex_scans;
+void recomp_tex_flush_note(void)
+{
+    g_recomp_tex_flush_ms = GetTickCount64();
+    g_recomp_tex_scans = 0;
+    xbox_preview_log_sample("textures", "a state change frees every loaded texture's data (0x179680); "
+                            "references kept, looked at in 5 s and 20 s");
+}
+static void roads_tex_scan(unsigned at_s)
+{
+    const uint32_t size = guest_u32(ROADS_TEXMGR + 0x48u), keys = guest_u32(ROADS_TEXMGR + 0x54u),
+                   ents = guest_u32(ROADS_TEXMGR + 0x50u);
+    if (!size || size > 0x10000u || (size & (size - 1u)) || keys < 0x10000u || keys > 0x04000000u - 4u * size ||
+        ents < 0x10000u || ents > 0x04000000u - 4u * size)
+        return;
+    unsigned n = 0, loaded = 0, freed = 0, listed = 0;
+    char list[400] = "";
+    size_t used = 0;
+    for (uint32_t i = 0; i < size; i++) {
+        const uint32_t k = guest_u32(keys + 4u * i);
+        if (!k)
+            continue;
+        const uint32_t e = guest_u32(ents + 4u * i);
+        if (e < 0x10000u || e > 0x03FFFF00u)
+            continue;
+        n++;
+        const unsigned refs = (unsigned)roads_g16(e + 0x18u) + roads_g16(e + 0x1Au) + roads_g16(e + 0x1Cu) +
+                              roads_g16(e + 0x1Eu);
+        if (guest_u32(e + 0x10u))
+            loaded++;
+        else if (refs && roads_g8(e + 0x20u) == 4u) {
+            freed++;
+            if (listed < 32u && used < sizeof(list) - 12u) {
+                listed++;
+                used += (size_t)snprintf(list + used, sizeof(list) - used, " %08X", k);
+            }
+        }
+    }
+    xbox_preview_log_sample("textures", "%u s after the state change: %u textures, %u loaded, %u referenced but "
+                            "freed%s%s", at_s, n, loaded, freed, freed ? ":" : "", list);
+}
+void recomp_tex_flush_check(void)
+{
+    if (!g_recomp_tex_flush_ms || g_recomp_tex_scans >= 2u)
+        return;
+    const uint64_t since = GetTickCount64() - g_recomp_tex_flush_ms;
+    if ((g_recomp_tex_scans == 0u && since >= 5000u) || (g_recomp_tex_scans == 1u && since >= 20000u)) {
+        roads_tex_scan(g_recomp_tex_scans ? 20u : 5u);
+        g_recomp_tex_scans++;
     }
 }
 

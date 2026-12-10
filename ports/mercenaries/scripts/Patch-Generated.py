@@ -15418,6 +15418,10 @@ PATCHES += (
     GeneratedPatch('Mood kill victim at 000149B6',
         'loc_000149B6: ;\n    ecx = MEM32(esp + 0x28);\n',
         'loc_000149B6: ;\n    { void recomp_mood_kill_note(uint32_t, uint32_t); recomp_mood_kill_note(esi, ebp); }   /* foundry 0.487 */\n    ecx = MEM32(esp + 0x28);\n'),
+    # Foundry 0.487: a state change's texture flush, noted (the table looked at 5 s and 20 s on)
+    GeneratedPatch('Texture flush note at 00179680',
+        'loc_00179680: ;\n    PUSH32(esp, esi);\n    esi = MEM32(0x85BF18);\n',
+        'loc_00179680: ;\n    { void recomp_tex_flush_note(void); recomp_tex_flush_note(); }   /* foundry 0.487 */\n    PUSH32(esp, esi);\n    esi = MEM32(0x85BF18);\n'),
     GeneratedPatch("No fines switch at 00014D5D",
         "loc_00014D5D: ;\n    eax = MEM32(esp + 0x14);\n    if (TEST_Z(eax, eax)) goto loc_00014DEE; /* je: equal / zero */",
         "loc_00014D5D: ;\n    if (MEM8(0x87BF00u) && (MEM32(esp + 0x14) || MEM32(esp + 0x1C))) goto loc_00014EC9;   /* foundry: no collateral or press fine (Foundry_MapFines) */\n    eax = MEM32(esp + 0x14);\n    if (TEST_Z(eax, eax)) goto loc_00014DEE; /* je: equal / zero */"),

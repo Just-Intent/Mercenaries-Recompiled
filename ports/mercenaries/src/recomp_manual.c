@@ -21847,6 +21847,7 @@ static unsigned g_ai_ticks, g_ai_peak, g_ai_slowed_peak;
 
 void recomp_ai_tick_begin(void)
 {
+    recomp_tex_flush_check();   /* 0.487: the texture table after a state change */
     if (!g_ai_tick_freq.QuadPart) QueryPerformanceFrequency(&g_ai_tick_freq);
     QueryPerformanceCounter(&g_ai_tick_start);
 }
@@ -22478,7 +22479,7 @@ int recomp_ownerless_damage(uint32_t rec, uint32_t victim)
             static unsigned said;
             if (said < 40u) {
                 said++;
-                xbox_preview_log_event("strike", "damage in ownerless zone %u at %.0f, %.0f: type %X, attacker %08X, "
+                xbox_preview_log_sample("strike", "damage in ownerless zone %u at %.0f, %.0f: type %X, attacker %08X, "
                                        "victim %08X: %s", i, x, z, type, attacker, victim,
                                        nobody ? "nobody's" : "kept (not an explosion, attacker named)");
             }
@@ -22531,7 +22532,7 @@ void recomp_mood_set_log(uint32_t table, uint32_t a, uint32_t b, float value)
                  !k ? "none" : kok && guest_u32(k) == 0x2E32B8u ? "the player" : "another actor",
                  guest_u32(RECOMP_OWNERLESS_ZONES) <= 7u ? guest_u32(RECOMP_OWNERLESS_ZONES) : 0u);
     }
-    xbox_preview_log_event("mood", "%s toward %s: %.3f to %.3f (%+.3f), cause %s (%05X)%s", recomp_mood_faction(a),
+    xbox_preview_log_sample("mood", "%s toward %s: %.3f to %.3f (%+.3f), cause %s (%05X)%s", recomp_mood_faction(a),
                            recomp_mood_faction(b), old, value, value - old, what, cause, extra);
 }
 
@@ -22556,7 +22557,7 @@ float recomp_kill_mood(uint32_t fid, uint32_t victim_mask, float delta)
     }
     if (said < 24u && delta != 0.0f) {
         said++;
-        xbox_preview_log_event("mood", "kill: faction %u's mood %+.3f (victim mask %02X)%s", fid, out, victim_mask,
+        xbox_preview_log_sample("mood", "kill: faction %u's mood %+.3f (victim mask %02X)%s", fid, out, victim_mask,
                                out != delta ? ", scaled by the map" : "");
     }
     return out;
