@@ -15320,6 +15320,52 @@ PATCHES += (
     GeneratedPatch('Script group append checked at 001124A4',
         'loc_001124A4: ;\n    eax = MEM32(0x371B7C);\n    ecx = MEM32(eax + 4);\n    edx = MEM32(eax + 8);\n    MEM32(edx + ecx * 4) = esi;\n    eax = MEM32(0x371B7C);\n    MEM32(eax + 4) = MEM32(eax + 4) + 1;\n',
         "loc_001124A4: ;\n    eax = MEM32(0x371B7C);\n    ecx = MEM32(eax + 4);\n    edx = MEM32(eax + 8);\n    if (ecx < MEM32(eax)) { MEM32(edx + ecx * 4) = esi; MEM32(eax + 4) = ecx + 1; }\n    else { void recomp_script_group_full(uint32_t, uint32_t); recomp_script_group_full(eax, esi); }   /* foundry 0.464: never past the group's array */\n    eax = MEM32(0x371B7C);\n"),
+    # Foundry 0.472: AI limits (recomp_manual.c "AI limits"). The active AI
+    # list moves to 4096 entries in guest heap, checked on append; the
+    # 256-slot AI name table (whose add probed for ever when full) is the
+    # host's; the scheduler sorts in C (its own sort's stack held 256), takes
+    # a map's time budget (0x87BF08) and is timed; a map can keep its dead
+    # (0x87BF03: no off-screen clean-up; 0x87BF0C: corpse FIFO size); and the
+    # 64-slot wheeled-vehicle table refuses a 64th rather than hang.
+    GeneratedPatch('AI list append checked at 00065160',
+        'loc_00065160: ;\n    eax = MEM32(0x321DE8);\n    MEM32(eax * 4 + 0x3219D8) = ecx;\n    eax++;\n',
+        'loc_00065160: ;\n    { int recomp_ai_list_room(uint32_t); if (!recomp_ai_list_room(ecx)) goto loc_0006519D; }   /* foundry 0.472 */\n    eax = MEM32(0x321DE8);\n    { uint32_t recomp_ai_list(void); MEM32(eax * 4 + recomp_ai_list()) = ecx; }\n    eax++;\n'),
+    GeneratedPatch('AI list removal at 000651A0',
+        'loc_000651A0: ;\n    edx = MEM32(0x321DE8);\n    edx--;\n    eax = 0; /* xor self */\n    (void)0; /* test edx, edx - flags set for next jcc */\n    MEM32(0x321DE8) = edx;\n',
+        'loc_000651A0: ;\n    { uint32_t recomp_ai_list_remove(uint32_t); edx = recomp_ai_list_remove(ecx); }   /* foundry 0.472: the moved list */\n    eax = 0; /* xor self */\n    goto loc_000651D3;\n'),
+    GeneratedPatch('AI name table add at 0006BA99',
+        'loc_0006BA99: ;\n    PUSH32(esp, 0xFF);\n    PUSH32(esp, 0x322298);\n    PUSH32(esp, eax);\n    PUSH32(esp, 0); sub_001F2A60(); /* call 0x001F2A60 */\n\nloc_0006BAA9: ;\n    MEM32(eax * 4 + 0x321E98) = edi;\n    eax = MEM32(0x321E90);\n    esp = esp + 0xC;\n    eax++;\n    MEM32(0x321E90) = eax;\n',
+        'loc_0006BA99: ;\n    { void recomp_ai_name_add(uint32_t, uint32_t); recomp_ai_name_add(eax, edi); }   /* foundry 0.472: the host\'s AI name table */\n'),
+    GeneratedPatch('AI name table find at 0006649A',
+        'loc_0006649A: ;\n    PUSH32(esp, 0xFF);\n    PUSH32(esp, 0x322298);\n    PUSH32(esp, eax);\n    PUSH32(esp, 0); sub_001F2A20(); /* call 0x001F2A20 */\n',
+        'loc_0006649A: ;\n    { uint32_t recomp_ai_name_find(uint32_t); eax = recomp_ai_name_find(eax); }   /* foundry 0.472 */\n    esp = esp + 4;\n    esp += 4; return;\n'),
+    GeneratedPatch('AI name table removal at 000676F3',
+        'loc_000676F3: ;\n    PUSH32(esp, eax);\n    ecx = 0x321E90;\n    PUSH32(esp, 0); sub_00064C30(); /* call 0x00064C30 */\n',
+        'loc_000676F3: ;\n    { void recomp_ai_name_remove(uint32_t); recomp_ai_name_remove(eax); }   /* foundry 0.472 */\n'),
+    GeneratedPatch('AI scheduler timed at 00067060',
+        'RECOMP_TRACE_FUNC(0x00067060u);\n\nloc_00067060: ;\n',
+        'RECOMP_TRACE_FUNC(0x00067060u);\n    { void recomp_ai_tick_begin(void); recomp_ai_tick_begin(); }   /* foundry 0.472 */\n\nloc_00067060: ;\n'),
+    GeneratedPatch('AI scheduler budget at 000670A5',
+        '    MEM32(esp + 0x24) = edx;\n    fp_top() *= MEMF(0x30D8E4); /* fmul memory */\n',
+        '    MEM32(esp + 0x24) = edx;\n    { double recomp_ai_budget(void); fp_top() *= recomp_ai_budget(); }   /* foundry 0.472: a map\'s budget */\n'),
+    GeneratedPatch('AI scheduler sort at 000670BE',
+        'loc_000670BE: ;\n    PUSH32(esp, esi);\n    PUSH32(esp, 0x3219D8);\n    MEM32(esp + 0x38) = eax;\n    MEM32(esp + 0x3C) = edx;\n    ebx = eax;\n    edi = edx;\n    PUSH32(esp, 0); sub_00066E00(); /* call 0x00066E00 */\n',
+        'loc_000670BE: ;\n    PUSH32(esp, esi);\n    { uint32_t recomp_ai_list(void); PUSH32(esp, recomp_ai_list()); }\n    MEM32(esp + 0x38) = eax;\n    MEM32(esp + 0x3C) = edx;\n    ebx = eax;\n    edi = edx;\n    { uint32_t recomp_ai_list(void); void recomp_ai_sort(uint32_t, uint32_t); recomp_ai_sort(recomp_ai_list(), esi); }   /* foundry 0.472 */\n'),
+    GeneratedPatch('AI scheduler list at 000670F4',
+        'loc_000670F4: ;\n    esi = MEM32(eax * 4 + 0x3219D8);\n',
+        'loc_000670F4: ;\n    { uint32_t recomp_ai_list(void); esi = MEM32(eax * 4 + recomp_ai_list()); }   /* foundry 0.472 */\n'),
+    GeneratedPatch('AI scheduler end timed at 000673B5',
+        'loc_000673B5: ;\n    POP32(esp, edi);\n    POP32(esp, esi);\n    POP32(esp, ebx);\n    esp = ebp;\n    POP32(esp, ebp);\n    esp += 8; return; /* ret 4 */\n',
+        'loc_000673B5: ;\n    { void recomp_ai_tick_end(void); recomp_ai_tick_end(); }   /* foundry 0.472 */\n    POP32(esp, edi);\n    POP32(esp, esi);\n    POP32(esp, ebx);\n    esp = ebp;\n    POP32(esp, ebp);\n    esp += 8; return; /* ret 4 */\n'),
+    GeneratedPatch('Corpse FIFO size per map at 0004FD5D',
+        'loc_0004FD5D: ;\n    eax = MEM32(0x30D4D0);\n    if (CMP_NE(eax, MEM32(0x30D3D0))) goto loc_0004FD7C; /* jne: not equal / not zero */\n',
+        'loc_0004FD5D: ;\n    eax = MEM32(0x30D4D0);\n    { uint32_t recomp_corpse_fifo(void); if ((int32_t)eax < (int32_t)recomp_corpse_fifo()) goto loc_0004FD7C; }   /* foundry 0.472: a map\'s size */\n'),
+    GeneratedPatch('Keep bodies off screen at 000562F4',
+        'loc_000562F4: ;\n    ecx = esi;\n    PUSH32(esp, 0); sub_0004FD20(); /* call 0x0004FD20 */\n',
+        'loc_000562F4: ;\n    if (MEM8(0x87BF03u)) goto loc_00056312;   /* foundry 0.472: the map keeps its dead (Foundry_MapAi) */\n    ecx = esi;\n    PUSH32(esp, 0); sub_0004FD20(); /* call 0x0004FD20 */\n'),
+    GeneratedPatch('Wheeled vehicle table checked at 00048787',
+        'loc_00048787: ;\n    PUSH32(esp, 0x3F);\n    PUSH32(esp, 0x320228);\n',
+        'loc_00048787: ;\n    if (MEM32(0x320120) >= 0x3Fu) { void recomp_table_full(const char *, uint32_t, uint32_t); recomp_table_full("wheeled vehicle", MEM32(0x320120), eax); goto loc_000487A9; }   /* foundry 0.472: keep a slot empty (its add probes for ever) */\n    PUSH32(esp, 0x3F);\n    PUSH32(esp, 0x320228);\n'),
     # Foundry 0.469: a speaker's portrait in retail's video-portrait box while a
     # voiced subtitle shows (recomp_subtitle_portrait: the bank's
     # interface.subtitleportrait text names the texture), at both of the

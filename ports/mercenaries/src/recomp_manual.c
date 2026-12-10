@@ -21676,6 +21676,233 @@ void recomp_subtitle_portrait(uint32_t cue, float seconds)
     }
 }
 
+/* ----- AI limits (Mercenaries Foundry 0.472) -----
+ * The AI manager (0x321E70) keeps every AI-controlled actor in an active list
+ * of 256 at 0x3219D8 (count 0x321DE8; appended by 0x65160 with no check,
+ * removed by 0x651A0) and in a 256-slot name table at 0x321E90 (values
+ * 0x321E98, keys 0x322298; added at 0x6BA99, found by 0x66490, removed at
+ * 0x676F3 through 0x64C30), whose add probes for an empty slot for ever: the
+ * 257th awake AI wrote past the list and then hung the game. Now the list
+ * moves to 4096 entries in guest heap on first use (the retail one if that
+ * allocation fails: then an AI past 256 isn't scheduled, logged), and the
+ * name table is the host's (8192 slots, duplicates kept as retail keeps them).
+ *
+ * The scheduler (0x67060) gives AIs 5 ms a frame ([0x30D8E4] seconds of
+ * the 733 MHz counter, which the port runs at real time); past it they think
+ * less often (AI+0x4B8 below 4). A map can set its own budget through
+ * 0x87BF08 (seconds as a float; 0 is retail's: Foundry_MapAi). Its time and
+ * the counts are logged every 5 s under guest-snapshot ('ai:'). */
+#define RECOMP_AI_LIST_RETAIL 0x3219D8u
+#define RECOMP_AI_COUNT       0x321DE8u
+#define RECOMP_AI_LIST_MAX    4096u
+#define RECOMP_AI_NAMES       8192u
+#define RECOMP_AI_BUDGET      0x87BF08u
+static uint32_t g_ai_list, g_ai_list_cap = 256u;
+static uint32_t g_ai_name_key[RECOMP_AI_NAMES], g_ai_name_val[RECOMP_AI_NAMES];
+static unsigned g_ai_names;
+
+uint32_t recomp_ai_list(void)
+{
+    if (!g_ai_list) {
+        const uint32_t p = xbox_HeapAlloc(RECOMP_AI_LIST_MAX * 4u, 16u);
+        if (p) {
+            uint32_t n = guest_u32(RECOMP_AI_COUNT);
+            if (n > 256u) n = 256u;
+            memset(guest_ptr(p), 0, RECOMP_AI_LIST_MAX * 4u);
+            memcpy(guest_ptr(p), guest_ptr(RECOMP_AI_LIST_RETAIL), n * 4u);
+            g_ai_list = p;
+            g_ai_list_cap = RECOMP_AI_LIST_MAX;
+        } else {
+            g_ai_list = RECOMP_AI_LIST_RETAIL;
+        }
+        xbox_preview_log_event("guest-snapshot", "ai: the active AI list holds %u (at %08X)", g_ai_list_cap, g_ai_list);
+    }
+    return g_ai_list;
+}
+
+/* 0x65160's append: room for one more? */
+int recomp_ai_list_room(uint32_t ai)
+{
+    static unsigned refused;
+    recomp_ai_list();
+    if (guest_u32(RECOMP_AI_COUNT) < g_ai_list_cap)
+        return 1;
+    if (refused++ < 8u)
+        xbox_preview_log_event("guest-snapshot", "ai: the active list is full (%u): AI %08X not scheduled", g_ai_list_cap, ai);
+    return 0;
+}
+
+/* 0x651A0's removal: the count after, or 1 when the AI wasn't listed (the
+ * caller stops the manager only at 0, as retail's at 1 -> 0). */
+uint32_t recomp_ai_list_remove(uint32_t ai)
+{
+    const uint32_t list = recomp_ai_list();
+    uint32_t n = guest_u32(RECOMP_AI_COUNT), i;
+    for (i = 0; i < n; i++) {
+        if (guest_u32(list + i * 4u) == ai) {
+            n--;
+            *(volatile uint32_t *)guest_ptr(list + i * 4u) = guest_u32(list + n * 4u);
+            *(volatile uint32_t *)guest_ptr(RECOMP_AI_COUNT) = n;
+            return n;
+        }
+    }
+    return 1u;
+}
+
+static unsigned recomp_ai_name_slot(uint32_t key)
+{
+    return (unsigned)((key * 2654435761u) >> 19) & (RECOMP_AI_NAMES - 1u);
+}
+
+void recomp_ai_name_add(uint32_t key, uint32_t ai)
+{
+    static unsigned refused;
+    unsigned s;
+    if (!key) return;
+    if (g_ai_names >= RECOMP_AI_NAMES - 1u) {
+        if (refused++ < 8u)
+            xbox_preview_log_event("guest-snapshot", "ai: the name table is full (%u): AI %08X (name %08X) not findable by name",
+                                   g_ai_names, ai, key);
+        return;
+    }
+    for (s = recomp_ai_name_slot(key); g_ai_name_key[s]; s = (s + 1u) & (RECOMP_AI_NAMES - 1u)) {}
+    g_ai_name_key[s] = key;
+    g_ai_name_val[s] = ai;
+    g_ai_names++;
+}
+
+/* 0x66490: the AI with that name hash, or retail's default (MEM32(0x321E94)) */
+uint32_t recomp_ai_name_find(uint32_t key)
+{
+    unsigned s;
+    if (key)
+        for (s = recomp_ai_name_slot(key); g_ai_name_key[s]; s = (s + 1u) & (RECOMP_AI_NAMES - 1u))
+            if (g_ai_name_key[s] == key) return g_ai_name_val[s];
+    return guest_u32(0x321E94u);
+}
+
+void recomp_ai_name_remove(uint32_t key)
+{
+    unsigned s, j;
+    if (!key) return;
+    for (s = recomp_ai_name_slot(key); g_ai_name_key[s]; s = (s + 1u) & (RECOMP_AI_NAMES - 1u))
+        if (g_ai_name_key[s] == key) break;
+    if (!g_ai_name_key[s]) return;
+    g_ai_name_key[s] = 0;
+    g_ai_names--;
+    /* linear probing: move later entries of the run back so finds still reach them */
+    for (j = (s + 1u) & (RECOMP_AI_NAMES - 1u); g_ai_name_key[j]; j = (j + 1u) & (RECOMP_AI_NAMES - 1u)) {
+        const uint32_t k = g_ai_name_key[j], v = g_ai_name_val[j];
+        g_ai_name_key[j] = 0;
+        g_ai_names--;
+        recomp_ai_name_add(k, v);
+    }
+}
+
+/* 0x66E00's sort, ascending by the float at AI+0x568, for any count: its own
+ * quicksort keeps 102 index pairs on the stack, enough for 256 */
+typedef struct { float key; uint32_t ai; } recomp_ai_sort_item;
+static int recomp_ai_sort_cmp(const void *a, const void *b)
+{
+    const float x = ((const recomp_ai_sort_item *)a)->key, y = ((const recomp_ai_sort_item *)b)->key;
+    return (x < y) ? -1 : (x > y) ? 1 : 0;
+}
+void recomp_ai_sort(uint32_t list, uint32_t count)
+{
+    static recomp_ai_sort_item items[RECOMP_AI_LIST_MAX];
+    uint32_t i;
+    if (count > g_ai_list_cap) count = g_ai_list_cap;
+    if (count < 2u) return;
+    for (i = 0; i < count; i++) {
+        const uint32_t ai = guest_u32(list + i * 4u);
+        float k = 0.0f;
+        if (ai >= 0x10000u && ai < 0x4000000u - 0x600u) memcpy(&k, guest_ptr(ai + 0x568u), 4);
+        if (k != k) k = 0.0f;
+        items[i].key = k;
+        items[i].ai = ai;
+    }
+    qsort(items, count, sizeof(items[0]), recomp_ai_sort_cmp);
+    for (i = 0; i < count; i++)
+        *(volatile uint32_t *)guest_ptr(list + i * 4u) = items[i].ai;
+}
+
+/* the dead kept in the world: a map's own corpse FIFO size (0x87BF0C; 0 is
+ * rs.ini's CorpseCleanUpFifoSize) */
+uint32_t recomp_corpse_fifo(void)
+{
+    const uint32_t map = guest_u32(0x87BF0Cu);
+    return (map > 0u && map <= 1000u) ? map : guest_u32(0x30D3D0u);
+}
+
+/* the scheduler's budget in seconds: the map's (0x87BF08) or retail's */
+double recomp_ai_budget(void)
+{
+    const float map = guest_f32(RECOMP_AI_BUDGET);
+    return (map > 0.0f && map < 0.1f) ? (double)map : (double)guest_f32(0x30D8E4u);
+}
+
+static LARGE_INTEGER g_ai_tick_start, g_ai_tick_freq, g_ai_frame_last;
+static double g_ai_sum_ms, g_ai_max_ms, g_ai_frame_sum_ms, g_ai_frame_max_ms, g_ai_log_s;
+static unsigned g_ai_ticks, g_ai_peak, g_ai_slowed_peak;
+
+void recomp_ai_tick_begin(void)
+{
+    if (!g_ai_tick_freq.QuadPart) QueryPerformanceFrequency(&g_ai_tick_freq);
+    QueryPerformanceCounter(&g_ai_tick_start);
+}
+
+void recomp_ai_tick_end(void)
+{
+    LARGE_INTEGER now;
+    double ms, frame_ms = 0;
+    uint32_t n, i, slowed = 0;
+    const uint32_t list = recomp_ai_list();
+    if (!g_ai_tick_freq.QuadPart) return;
+    QueryPerformanceCounter(&now);
+    ms = (double)(now.QuadPart - g_ai_tick_start.QuadPart) * 1000.0 / (double)g_ai_tick_freq.QuadPart;
+    if (g_ai_frame_last.QuadPart)
+        frame_ms = (double)(now.QuadPart - g_ai_frame_last.QuadPart) * 1000.0 / (double)g_ai_tick_freq.QuadPart;
+    g_ai_frame_last = now;
+    n = guest_u32(RECOMP_AI_COUNT);
+    if (n > g_ai_list_cap) n = g_ai_list_cap;
+    for (i = 0; i < n; i++) {
+        const uint32_t ai = guest_u32(list + i * 4u);
+        if (ai >= 0x10000u && ai < 0x4000000u - 0x500u && guest_u32(ai + 0x4B8u) != 4u) slowed++;
+    }
+    g_ai_ticks++;
+    g_ai_sum_ms += ms;
+    if (ms > g_ai_max_ms) g_ai_max_ms = ms;
+    if (frame_ms > 0 && frame_ms < 1000.0) {
+        g_ai_frame_sum_ms += frame_ms;
+        if (frame_ms > g_ai_frame_max_ms) g_ai_frame_max_ms = frame_ms;
+        g_ai_log_s += frame_ms / 1000.0;
+    }
+    if (n > g_ai_peak) g_ai_peak = n;
+    if (slowed > g_ai_slowed_peak) g_ai_slowed_peak = slowed;
+    if (g_ai_log_s >= 5.0 && g_ai_ticks) {
+        xbox_preview_log_event("guest-snapshot",
+            "ai: %u awake (peak %u), thinking less often %u (peak %u); AI update %.2f ms a frame (max %.2f), "
+            "frame %.1f ms (max %.1f), budget %.1f ms, %u named",
+            n, g_ai_peak, slowed, g_ai_slowed_peak, g_ai_sum_ms / g_ai_ticks, g_ai_max_ms,
+            g_ai_frame_sum_ms / g_ai_ticks, g_ai_frame_max_ms, recomp_ai_budget() * 1000.0, g_ai_names);
+        g_ai_ticks = 0;
+        g_ai_sum_ms = g_ai_max_ms = g_ai_frame_sum_ms = g_ai_frame_max_ms = g_ai_log_s = 0;
+        g_ai_peak = g_ai_slowed_peak = 0;
+    }
+}
+
+/* foundry 0.472: a hash table of N slots (0x1F2A60 probes for ever when
+ * full) that has no room for another: logged once per table */
+void recomp_table_full(const char *what, uint32_t count, uint32_t key)
+{
+    static const char *seen[8];
+    unsigned i;
+    for (i = 0; i < 8u && seen[i]; i++)
+        if (seen[i] == what) return;
+    if (i < 8u) seen[i] = what;
+    xbox_preview_log_event("guest-snapshot", "%s table full (%u): %08X left out", what, count, key);
+}
+
 void recomp_script_group_full(uint32_t group, uint32_t script)
 {
     static uint32_t last;
