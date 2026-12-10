@@ -15381,7 +15381,7 @@ PATCHES += (
     # grudge, witness grudge, kill mood or "hurt by the player" bit for it.
     GeneratedPatch('Ownerless strike damage at 000147AD',
         'loc_000147AD: ;\n    eax = MEM32(esp + 0x1C);\n    (void)0; /* test eax, eax - flags set for next jcc */\n    ebp = MEM32(edi + 0x30);\n    if (TEST_Z(eax, eax)) goto loc_00014801; /* je: equal / zero */\n',
-        'loc_000147AD: ;\n    eax = MEM32(esp + 0x1C);\n    (void)0; /* test eax, eax - flags set for next jcc */\n    ebp = MEM32(edi + 0x30);\n    { int recomp_ownerless_damage(uint32_t, uint32_t); if (!ebp && recomp_ownerless_damage(edi, esi)) goto loc_00014801; }   /* foundry 0.483: nobody\'s */\n    if (TEST_Z(eax, eax)) goto loc_00014801; /* je: equal / zero */\n'),
+        'loc_000147AD: ;\n    eax = MEM32(esp + 0x1C);\n    (void)0; /* test eax, eax - flags set for next jcc */\n    ebp = MEM32(edi + 0x30);\n    { int recomp_ownerless_damage(uint32_t, uint32_t); if (recomp_ownerless_damage(edi, esi)) { ebp = 0; goto loc_00014801; } }   /* foundry 0.486: nobody\'s */\n    if (TEST_Z(eax, eax)) goto loc_00014801; /* je: equal / zero */\n'),
     # Foundry 0.483: a map's civilian-death mood scale per faction (0x87BF05,
     # 0x87BF10 + 4 x faction id; recomp_kill_mood).
     GeneratedPatch('Civilian kill mood scale at 00012933',

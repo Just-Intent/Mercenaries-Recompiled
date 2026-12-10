@@ -22214,8 +22214,20 @@ int recomp_strike_far(uint32_t human)
      * vtable 0x2E32B8) doesn't play fb_upright_airstrikereact, so neither the
      * duck nor its root-motion slowdown nor the camera's and HUD's
      * priority-48 effects. Other humans react as before. */
-    if (guest_u8(0x87BF04u) && recomp_guard_guest_span(human, 4u) && guest_u32(human) == 0x2E32B8u)
-        return 1;
+    /* 0.486: the byte 2 (Foundry_MapAirstrikeReaction(false, true)): no human
+     * reacts (Gaza: "airstrikes need to stop causing any AI to duck") */
+    {
+        const uint8_t m = guest_u8(0x87BF04u);
+        if (m >= 2u || (m && recomp_guard_guest_span(human, 4u) && guest_u32(human) == 0x2E32B8u)) {
+            static unsigned said;
+            if (said < 12u) {
+                said++;
+                xbox_preview_log_event("strike", "airstrike reaction skipped for %08X (%s)", human,
+                                       m >= 2u ? "no one ducks on this map" : "the player");
+            }
+            return 1;
+        }
+    }
     if (!s || !recomp_guard_guest_span(s, 0x14u) || !recomp_guard_guest_span(human, 0x14u))
         return 0;
     float a[3], b[3];
@@ -22442,30 +22454,33 @@ int recomp_guard_world_state_lookup(uint32_t s, uint32_t record, uint32_t table,
  * time is up, and all on each level load); damage without an attacker whose
  * position (+0x20) lies in one gets no guess: it's nobody's. */
 #define RECOMP_OWNERLESS_ZONES 0x87BE00u
+/* 0.486: 0.483 tested the record's +0x20 as the hit's position, but the
+ * explosion records (0xB6270) fill all three vectors (+0x08, +0x14, +0x20)
+ * with one global (0x6459E8), so the zone never matched (Gaza still lost
+ * mood). Now the victim's own position (actor + 0xE0 / + 0xE8) is tested.
+ * In a zone, damage with no attacker (+0x30 0) or explosion damage (type
+ * +0x00 0x18, whoever the attacker: a strike may carry an owner) is nobody's.
+ * Logs each kind seen in a zone (first 40). */
 int recomp_ownerless_damage(uint32_t rec, uint32_t victim)
 {
-    (void)victim;
     const uint32_t n = guest_u32(RECOMP_OWNERLESS_ZONES);
-    if (!n || n > 7u || !recomp_guard_guest_span(rec, 0x34u) || guest_u32(rec + 0x30u))
+    if (!n || n > 7u || !recomp_guard_guest_span(rec, 0x34u) || !recomp_guard_guest_span(victim, 0xF0u))
         return 0;
-    float x, z;
-    uint32_t u = guest_u32(rec + 0x20u), w = guest_u32(rec + 0x28u);
-    memcpy(&x, &u, 4);
-    memcpy(&z, &w, 4);
+    const float x = guest_f32(victim + 0xE0u), z = guest_f32(victim + 0xE8u);
+    const uint32_t type = guest_u32(rec), attacker = guest_u32(rec + 0x30u);
     for (uint32_t i = 0; i < n; i++) {
         const uint32_t e = RECOMP_OWNERLESS_ZONES + 4u + 16u * i;
-        float zx, zz, r2;
-        uint32_t a = guest_u32(e), b = guest_u32(e + 4u), c = guest_u32(e + 8u);
-        memcpy(&zx, &a, 4);
-        memcpy(&zz, &b, 4);
-        memcpy(&r2, &c, 4);
+        const float zx = guest_f32(e), zz = guest_f32(e + 4u), r2 = guest_f32(e + 8u);
         if ((x - zx) * (x - zx) + (z - zz) * (z - zz) <= r2) {
+            const int nobody = !attacker || type == 0x18u;
             static unsigned said;
-            if (said < 12u) {
+            if (said < 40u) {
                 said++;
-                xbox_preview_log_event("strike", "ownerless damage at %.0f, %.0f (zone %u): nobody's", x, z, i);
+                xbox_preview_log_event("strike", "damage in ownerless zone %u at %.0f, %.0f: type %X, attacker %08X, "
+                                       "victim %08X: %s", i, x, z, type, attacker, victim,
+                                       nobody ? "nobody's" : "kept (not an explosion)");
             }
-            return 1;
+            return nobody;
         }
     }
     return 0;

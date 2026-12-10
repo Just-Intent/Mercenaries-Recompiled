@@ -328,6 +328,66 @@ static int roads_handles_moved(void)
     return 0;
 }
 
+/* 0.486: a game state change (0x185370 / 0x188410 call 0x179680, which runs
+ * 0x1F7580 on the texture manager) frees every loaded texture's data
+ * (entry + 0x10 to 0, state + 0x20 to 4) but keeps the references (u16s at
+ * entry + 0x18) and the handles. Only a reference count change re-queues an
+ * entry to load (0x1F77F0), so the decal textures the patch cache adds to and
+ * drops from came back and the one only the road meshes hold (Gaza's
+ * gaza_road_junction) stayed freed: sand. Each held handle's entry is looked at
+ * every 3 s and when the world is drawn again after a gap; a freed one is
+ * dropped and added again (loading it). The manager's handle table: open
+ * addressing, slot handle & (size - 1), keys at + 0x54, entries at + 0x50,
+ * size at + 0x48 (0x1F2A20). */
+#define ROADS_TEXMGR 0x007934C8u
+static uint64_t g_roads_checked_ms, g_roads_drawn_ms;
+static unsigned g_roads_state_lines, g_roads_repins;
+
+static uint32_t roads_tex_entry(uint32_t handle)
+{
+    uint32_t size = guest_u32(ROADS_TEXMGR + 0x48u), keys = guest_u32(ROADS_TEXMGR + 0x54u),
+             ents = guest_u32(ROADS_TEXMGR + 0x50u), mask = size - 1u;
+    if (!handle || !size || size > 0x10000u || (size & mask) || keys < 0x10000u ||
+        keys > 0x04000000u - 4u * size || ents < 0x10000u || ents > 0x04000000u - 4u * size)
+        return 0;
+    for (uint32_t n = 0, i = handle & mask; n < size; n++, i = (i + 1u) & mask) {
+        uint32_t k = guest_u32(keys + 4u * i);
+        if (!k)
+            return 0;
+        if (k == handle) {
+            uint32_t e = guest_u32(ents + 4u * i);
+            return e >= 0x10000u && e <= 0x03FFFF00u ? e : 0;
+        }
+    }
+    return 0;
+}
+
+static void roads_check_held(int again)
+{
+    for (unsigned t = 0; t < 16u; t++) {
+        uint32_t h = g_roads_pinned[t];
+        if (!(g_roads_used & (1u << t)) || !h)
+            continue;
+        uint32_t e = roads_tex_entry(h);
+        uint32_t data = e ? guest_u32(e + 0x10u) : 0;
+        unsigned state = e ? roads_g8(e + 0x20u) : 0xFFu, refs = e ? roads_g16(e + 0x1Au) : 0;
+        if (again && g_roads_state_lines < 400u) {
+            g_roads_state_lines++;
+            xbox_preview_log_event("roads", "world drawn again: decal texture slot %u handle %08X entry %08X "
+                                   "data %08X state %u level-1 refs %u%s", t, h, e, data, state, refs,
+                                   e && !data ? " (freed)" : "");
+        }
+        if (e && !data && state == 4u) {
+            g_roads_repins++;
+            if (g_roads_repins <= 200u)
+                xbox_preview_log_event("roads", "decal texture slot %u (handle %08X) freed (state %u, %u refs): "
+                                       "holding it again (re-pin %u)", t, h, state, refs, g_roads_repins);
+            roads_manager(0x001F7AF0u, h);
+            roads_manager(0x001F7A70u, h);
+        }
+    }
+}
+
 /* The section's record offset for a cache slot's patch (0: none, or off). */
 static uint32_t roads_patch(uint32_t slot, unsigned *px_out, unsigned *pz_out)
 {
@@ -359,6 +419,16 @@ static uint32_t roads_patch(uint32_t slot, unsigned *px_out, unsigned *pz_out)
         xbox_preview_log_event("roads", "decal texture handles changed with the patches unchanged: pinning again");
         g_roads_held_count = 0;
         roads_hold();
+    }
+    if (g_roads_used) {
+        /* 0.486: freed held textures, every 3 s and after a gap in drawing */
+        uint64_t now = GetTickCount64();
+        int again = g_roads_drawn_ms && now - g_roads_drawn_ms > 1500u;
+        g_roads_drawn_ms = now;
+        if (again || now - g_roads_checked_ms >= 3000u) {
+            g_roads_checked_ms = now;
+            roads_check_held(again);
+        }
     }
     if (!g_roads_section || !g_roads_index)
         return 0;
