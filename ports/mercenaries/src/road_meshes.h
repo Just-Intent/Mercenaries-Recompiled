@@ -454,14 +454,17 @@ static uint32_t roads_patch(uint32_t slot, unsigned *px_out, unsigned *pz_out)
         g_roads_on = recomp_dev_ini_int("road_meshes", 1) != 0;
         g_roads_lift = recomp_dev_ini_int("road_lift", 0);
         if (g_roads_lift < 0 || g_roads_lift > 64) g_roads_lift = 0;
-        g_roads_tint = recomp_dev_ini_int("road_tint", 0) != 0;
+        g_roads_tint = recomp_dev_ini_int("road_tint", 0);
+        if (g_roads_tint < 0 || g_roads_tint > 2) g_roads_tint = 1;
         int bias = recomp_dev_ini_int("road_depth_bias", 16), slope = recomp_dev_ini_int("road_depth_slope", 200);
         if (bias < 0 || bias > 0xFFFF) bias = 16;
         if (slope < 0 || slope > 0xFFFF) slope = 200;
         g_roads_offset = (uint32_t)bias | (uint32_t)slope << 16;
         xbox_preview_log_event("roads", "terrain hook reached: road meshes %s, lift %d, depth offset %d units, "
                                "slope %d.%02d%s", g_roads_on ? "on" : "off", g_roads_lift, bias, slope / 100,
-                               slope % 100, g_roads_tint ? ", tinted (road_tint=1)" : "");
+                               slope % 100, g_roads_tint == 2 ? ", tinted by texture state (road_tint=2: green "
+                               "loaded, red freed, yellow not in the manager, white no texture)"
+                               : g_roads_tint ? ", tinted (road_tint=1)" : "");
     }
     if (!g_roads_on || !g_xbox_mem_offset || slot < 0x10000u || slot > 0x03FFFF00u || g_esp < 0x20000u ||
         g_esp >= 0x4000000u)
@@ -565,6 +568,21 @@ void recomp_roads_draw(uint32_t slot)
         const uint8_t *v = h + 8;
         off += 8 + verts * 16u;
         uint32_t tex = dtex < 16 ? guest_u32(ROADS_DTEX + 4u * dtex) : 0;
+        if (g_roads_tint == 2) {
+            /* 0.489: road_tint=2, each batch by its texture's state in the
+             * manager (a junction drawn red is a freed texture; green and
+             * still sand without the tint is something else, a stage state) */
+            const uint32_t e = roads_tex_entry(tex);
+            g_roads_tint_colour = !tex ? 0xFFFFFFFFu : !e ? 0xFFFFFF00u : guest_u32(e + 0x10u) ? 0xFF00FF00u
+                                                                                                : 0xFFFF0000u;
+            static uint32_t said_state[16];
+            if (dtex < 16u && said_state[dtex] != g_roads_tint_colour) {
+                said_state[dtex] = g_roads_tint_colour;
+                xbox_preview_log_sample("roads", "road_tint=2: slot %u (handle %08X, entry %08X) now %s", dtex, tex,
+                                        e, !tex ? "no texture" : !e ? "not in the manager"
+                                           : guest_u32(e + 0x10u) ? "loaded" : "freed");
+            }
+        }
         if (!tex || verts < 3)
             continue;
         uint32_t set[2] = {0, tex};

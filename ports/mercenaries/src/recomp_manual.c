@@ -22205,6 +22205,23 @@ void recomp_sb_push(uint32_t bin, uint32_t block)
     ReleaseSRWLockExclusive(&g_sb_lock);
 }
 
+/* foundry 0.489: the strikes (0x16E00, 0x1AD00) slow the game clock
+ * (0x4140CC, rate at + 8) to half for a moment, the "slowdown" Gaza's player
+ * still felt with the duck gone. While a map's airstrike reaction is off
+ * (0x87BF04: the player's or everyone's), the clock stays at full speed. */
+int recomp_strike_slowmo_off(uint32_t strike_fn)
+{
+    if (!guest_u8(0x87BF04u))
+        return 0;
+    static unsigned said;
+    if (said < 12u) {
+        said++;
+        xbox_preview_log_sample("strike", "slow motion skipped (strike %05X): the game clock stays at full speed",
+                                strike_fn);
+    }
+    return 1;
+}
+
 #define RECOMP_STRIKE_REACT_M 100.0f
 uint32_t g_recomp_strike_obj;
 int recomp_strike_far(uint32_t human)

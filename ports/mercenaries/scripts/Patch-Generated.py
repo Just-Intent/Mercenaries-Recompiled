@@ -15422,6 +15422,15 @@ PATCHES += (
     GeneratedPatch('Texture flush note at 00179680',
         'loc_00179680: ;\n    PUSH32(esp, esi);\n    esi = MEM32(0x85BF18);\n',
         'loc_00179680: ;\n    { void recomp_tex_flush_note(void); recomp_tex_flush_note(); }   /* foundry 0.487 */\n    PUSH32(esp, esi);\n    esi = MEM32(0x85BF18);\n'),
+    # Foundry 0.489: the strikes' slow motion (the game clock 0x4140CC at half
+    # speed, 0x1FFBB0(0.5), until it's set back to 1) kept at full speed while
+    # a map's airstrike reaction is off (0x87BF04; recomp_strike_slowmo_off)
+    GeneratedPatch('Strike slow motion at 00016FDB',
+        'loc_00016FDB: ;\n    esp = esp + 8;\n    PUSH32(esp, 0x3F000000);\n',
+        'loc_00016FDB: ;\n    esp = esp + 8;\n    PUSH32(esp, 0x3F000000);\n    { int recomp_strike_slowmo_off(uint32_t); if (recomp_strike_slowmo_off(0x16E00u)) MEM32(esp) = 0x3F800000u; }   /* foundry 0.489: no slow motion */\n'),
+    GeneratedPatch('Strike slow motion at 0001ADD7',
+        'loc_0001ADD7: ;\n    SET_LO8(edx, MEM8(esi + 0x208));\n    esp = esp + 8;\n    SET_LO8(edx, LO8(edx) | LO8(ebx));\n    PUSH32(esp, 0x3F000000);\n',
+        'loc_0001ADD7: ;\n    SET_LO8(edx, MEM8(esi + 0x208));\n    esp = esp + 8;\n    SET_LO8(edx, LO8(edx) | LO8(ebx));\n    PUSH32(esp, 0x3F000000);\n    { int recomp_strike_slowmo_off(uint32_t); if (recomp_strike_slowmo_off(0x1AD00u)) MEM32(esp) = 0x3F800000u; }   /* foundry 0.489: no slow motion */\n'),
     GeneratedPatch("No fines switch at 00014D5D",
         "loc_00014D5D: ;\n    eax = MEM32(esp + 0x14);\n    if (TEST_Z(eax, eax)) goto loc_00014DEE; /* je: equal / zero */",
         "loc_00014D5D: ;\n    if (MEM8(0x87BF00u) && (MEM32(esp + 0x14) || MEM32(esp + 0x1C))) goto loc_00014EC9;   /* foundry: no collateral or press fine (Foundry_MapFines) */\n    eax = MEM32(esp + 0x14);\n    if (TEST_Z(eax, eax)) goto loc_00014DEE; /* je: equal / zero */"),
