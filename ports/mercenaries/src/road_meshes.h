@@ -68,6 +68,10 @@ static unsigned g_roads_side, g_roads_logged, g_roads_hide;
  * handles this file holds a reference on in the game's texture manager */
 static unsigned g_roads_used, g_roads_held_count;
 static uint32_t g_roads_held[16];
+/* 0.480: the DTEX handle each used slot had when held (0: none), so a reload
+ * that keeps ROADS_PATCHES at the same address but gives the decal textures
+ * new handles is seen (Gaza's junction sand came back after a reload) */
+static uint32_t g_roads_pinned[16];
 /* 0.417: the hidden strips' starts, put back after the decals */
 static uint32_t g_roads_hid_slot;
 static int16_t g_roads_hid_start[16];
@@ -298,17 +302,30 @@ static void roads_release(void)
 
 static void roads_hold(void)
 {
-    for (unsigned t = 0; t < 16u; t++)
+    for (unsigned t = 0; t < 16u; t++) {
+        g_roads_pinned[t] = 0;
         if (g_roads_used & (1u << t)) {
             uint32_t handle = guest_u32(ROADS_DTEX + 4u * t);
+            g_roads_pinned[t] = handle;
             if (handle) {
                 roads_manager(0x001F7A70u, handle);
                 g_roads_held[g_roads_held_count++] = handle;
+                xbox_preview_log_event("roads", "pinned decal texture slot %u (handle %08X)", t, handle);
             }
         }
+    }
     if (g_roads_held_count)
         xbox_preview_log_event("roads", "holding %u decal textures for the road meshes (DTEX bits %04X)",
                                g_roads_held_count, g_roads_used);
+}
+
+/* 0.480: the used slots' handles differ from the pinned ones */
+static int roads_handles_moved(void)
+{
+    for (unsigned t = 0; t < 16u; t++)
+        if ((g_roads_used & (1u << t)) && guest_u32(ROADS_DTEX + 4u * t) != g_roads_pinned[t])
+            return 1;
+    return 0;
 }
 
 /* The section's record offset for a cache slot's patch (0: none, or off). */
@@ -334,6 +351,13 @@ static uint32_t roads_patch(uint32_t slot, unsigned *px_out, unsigned *pz_out)
     if (patches != g_roads_map) {
         roads_release();
         roads_choose(patches);
+        roads_hold();
+    } else if (g_roads_used && roads_handles_moved()) {
+        /* 0.480: same patches, new texture handles (a reload): pin the new ones */
+        /* the old handles aren't released: after a reload they may name
+         * other textures now (a reference too many only keeps one loaded) */
+        xbox_preview_log_event("roads", "decal texture handles changed with the patches unchanged: pinning again");
+        g_roads_held_count = 0;
         roads_hold();
     }
     if (!g_roads_section || !g_roads_index)
