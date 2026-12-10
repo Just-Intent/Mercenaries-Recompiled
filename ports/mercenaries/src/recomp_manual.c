@@ -21841,6 +21841,47 @@ double recomp_ai_budget(void)
     return (map > 0.0f && map < 0.1f) ? (double)map : (double)guest_f32(0x30D8E4u);
 }
 
+/* foundry 0.491: the scheduler slows AIs (AI+0x4B8 1 or 2, and a longer
+ * think interval at + 0x564) by its own projection of the frame's AI time,
+ * which in the port slowed two thirds of them (Gaza: 48 of 66 in a
+ * contract, Hamas waves slow to advance) with the AI update at 1.6 ms of a
+ * 12 ms budget. Now an AI keeps the full rate (the scheduler's state 2:
+ * 0x4B8 = 4, interval reset) while the last frame's measured AI time is
+ * under the budget, and, when it's over, still when it's within 250 m of
+ * the player (the player's AI found by its actor's vtable, 0x2E32B8, the
+ * frame before). Counted in the 5 s 'ai:' line. */
+static double g_ai_last_ms;
+static float g_ai_player_x, g_ai_player_z;
+static int g_ai_player_seen;
+static unsigned g_ai_kept_under, g_ai_kept_near, g_ai_let_slow;
+int recomp_ai_keep_full(uint32_t ai, uint32_t state)
+{
+    if (ai < 0x10000u || ai >= 0x04000000u - 0x600u)
+        return 0;
+    const uint32_t actor = guest_u32(ai + 0x10u);
+    const int aok = actor >= 0x10000u && actor < 0x04000000u - 0x100u;
+    if (aok && guest_u32(actor) == 0x2E32B8u) {
+        g_ai_player_x = guest_f32(actor + 0xE0u);
+        g_ai_player_z = guest_f32(actor + 0xE8u);
+        g_ai_player_seen = 1;
+    }
+    if (state == 2u)
+        return 0;
+    if (g_ai_last_ms < recomp_ai_budget() * 1000.0) {
+        g_ai_kept_under++;
+        return 1;
+    }
+    if (aok && g_ai_player_seen) {
+        const float dx = guest_f32(actor + 0xE0u) - g_ai_player_x, dz = guest_f32(actor + 0xE8u) - g_ai_player_z;
+        if (dx * dx + dz * dz < 250.0f * 250.0f) {
+            g_ai_kept_near++;
+            return 1;
+        }
+    }
+    g_ai_let_slow++;
+    return 0;
+}
+
 static LARGE_INTEGER g_ai_tick_start, g_ai_tick_freq, g_ai_frame_last;
 static double g_ai_sum_ms, g_ai_max_ms, g_ai_frame_sum_ms, g_ai_frame_max_ms, g_ai_log_s;
 static unsigned g_ai_ticks, g_ai_peak, g_ai_slowed_peak;
@@ -21871,6 +21912,7 @@ void recomp_ai_tick_end(void)
         if (ai >= 0x10000u && ai < 0x4000000u - 0x500u && guest_u32(ai + 0x4B8u) != 4u) slowed++;
     }
     g_ai_ticks++;
+    g_ai_last_ms = ms;
     g_ai_sum_ms += ms;
     if (ms > g_ai_max_ms) g_ai_max_ms = ms;
     if (frame_ms > 0 && frame_ms < 1000.0) {
@@ -21886,6 +21928,13 @@ void recomp_ai_tick_end(void)
             "frame %.1f ms (max %.1f), budget %.1f ms, %u named",
             n, g_ai_peak, slowed, g_ai_slowed_peak, g_ai_sum_ms / g_ai_ticks, g_ai_max_ms,
             g_ai_frame_sum_ms / g_ai_ticks, g_ai_frame_max_ms, recomp_ai_budget() * 1000.0, g_ai_names);
+        if (g_ai_kept_under || g_ai_kept_near || g_ai_let_slow)
+            xbox_preview_log_sample("guest-snapshot", "ai: the scheduler would have slowed %u AI updates in 5 s: kept at "
+                                    "full rate %u (AI time under budget), %u (over budget, within 250 m of the player%s); "
+                                    "slowed %u (over budget and farther)", g_ai_kept_under + g_ai_kept_near + g_ai_let_slow,
+                                    g_ai_kept_under, g_ai_kept_near, g_ai_player_seen ? "" : ", player not found",
+                                    g_ai_let_slow);
+        g_ai_kept_under = g_ai_kept_near = g_ai_let_slow = 0;
         g_ai_ticks = 0;
         g_ai_sum_ms = g_ai_max_ms = g_ai_frame_sum_ms = g_ai_frame_max_ms = g_ai_log_s = 0;
         g_ai_peak = g_ai_slowed_peak = 0;
@@ -22513,7 +22562,7 @@ int recomp_ownerless_damage(uint32_t rec, uint32_t victim)
  * address): 0x128E0 a kill (with the victim and attacker 0x14720 noted),
  * 0x118280 / 0x118210 a script's Faction adjust / set, others the engine. */
 uint32_t g_recomp_mood_cause;
-static uint32_t g_mood_victim, g_mood_attacker;
+static uint32_t g_mood_victim, g_mood_attacker, g_mood_victim_mask;
 void recomp_mood_kill_note(uint32_t victim, uint32_t attacker)
 {
     g_mood_victim = victim;
@@ -22543,8 +22592,16 @@ void recomp_mood_set_log(uint32_t table, uint32_t a, uint32_t b, float value)
     if (cause == 0x128E0u) {
         const uint32_t v = g_mood_victim, k = g_mood_attacker;
         const int vok = recomp_guard_guest_span(v, 0xF0u), kok = recomp_guard_guest_span(k, 4u);
-        snprintf(extra, sizeof(extra), "; victim %08X (vtable %08X) at %.0f, %.0f, attacker %08X (%s), "
-                 "ownerless zones live %u", v, vok ? guest_u32(v) : 0u, vok ? guest_f32(v + 0xE0u) : 0.0f,
+        /* 0.491: the victim's faction (its mask, 0x128E0's) and its template's
+         * Name hash (mercfoundry hash <name> to match) */
+        char fac[64] = "";
+        for (unsigned f = 0, used = 0; f < 8u; f++)
+            if (g_mood_victim_mask & (1u << f))
+                used += (unsigned)snprintf(fac + used, sizeof(fac) - used, "%s%s", used ? "+" : "",
+                                           recomp_mood_faction(f));
+        snprintf(extra, sizeof(extra), "; victim %08X (vtable %08X, faction %s, template %08X) at %.0f, %.0f, "
+                 "attacker %08X (%s), ownerless zones live %u", v, vok ? guest_u32(v) : 0u, fac[0] ? fac : "none",
+                 vok ? recomp_actor_template_name(v) : 0u, vok ? guest_f32(v + 0xE0u) : 0.0f,
                  vok ? guest_f32(v + 0xE8u) : 0.0f, k,
                  !k ? "none" : kok && guest_u32(k) == 0x2E32B8u ? "the player" : "another actor",
                  guest_u32(RECOMP_OWNERLESS_ZONES) <= 7u ? guest_u32(RECOMP_OWNERLESS_ZONES) : 0u);
@@ -22564,6 +22621,7 @@ void recomp_mood_set_log(uint32_t table, uint32_t a, uint32_t b, float value)
 float recomp_kill_mood(uint32_t fid, uint32_t victim_mask, float delta)
 {
     g_recomp_mood_cause = 0x128E0u;   /* 0.487: the Adjust that follows is a kill's */
+    g_mood_victim_mask = victim_mask; /* 0.491: the victim's faction for the log */
     static unsigned said;
     float out = delta;
     if (guest_u8(0x87BF05u) && (victim_mask & 0x80u) && fid < 8u) {

@@ -15431,6 +15431,11 @@ PATCHES += (
     GeneratedPatch('Strike slow motion at 0001ADD7',
         'loc_0001ADD7: ;\n    SET_LO8(edx, MEM8(esi + 0x208));\n    esp = esp + 8;\n    SET_LO8(edx, LO8(edx) | LO8(ebx));\n    PUSH32(esp, 0x3F000000);\n',
         'loc_0001ADD7: ;\n    SET_LO8(edx, MEM8(esi + 0x208));\n    esp = esp + 8;\n    SET_LO8(edx, LO8(edx) | LO8(ebx));\n    PUSH32(esp, 0x3F000000);\n    { int recomp_strike_slowmo_off(uint32_t); if (recomp_strike_slowmo_off(0x1AD00u)) MEM32(esp) = 0x3F800000u; }   /* foundry 0.489: no slow motion */\n'),
+    # Foundry 0.491: the AI scheduler slows an AI only when the AI time is
+    # really over budget, and never one near the player (recomp_ai_keep_full)
+    GeneratedPatch('AI keep full rate at 0006725B',
+        'loc_0006725B: ;\n    ecx = MEM32(esp + 0x10);\n',
+        'loc_0006725B: ;\n    ecx = MEM32(esp + 0x10);\n    { int recomp_ai_keep_full(uint32_t, uint32_t); if (recomp_ai_keep_full(esi, ecx)) ecx = 2; }   /* foundry 0.491 */\n'),
     GeneratedPatch("No fines switch at 00014D5D",
         "loc_00014D5D: ;\n    eax = MEM32(esp + 0x14);\n    if (TEST_Z(eax, eax)) goto loc_00014DEE; /* je: equal / zero */",
         "loc_00014D5D: ;\n    if (MEM8(0x87BF00u) && (MEM32(esp + 0x14) || MEM32(esp + 0x1C))) goto loc_00014EC9;   /* foundry: no collateral or press fine (Foundry_MapFines) */\n    eax = MEM32(esp + 0x14);\n    if (TEST_Z(eax, eax)) goto loc_00014DEE; /* je: equal / zero */"),

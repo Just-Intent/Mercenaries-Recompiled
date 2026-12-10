@@ -362,6 +362,18 @@ static uint32_t roads_tex_entry(uint32_t handle)
     return 0;
 }
 
+/* 0.491: what says a texture is loaded. The manager's entries are texture
+ * objects (vtable 0x301FF0, built by 0x215D10): + 0x10 is only the file's
+ * buffer, freed once the texture is built (0x1F7290), so it's 0 for loaded
+ * ones too (0.488's scan read 0 loaded); the texture itself is at + 0x44
+ * (its pixels at + 0x48), which the release (vtable + 0x30, 0x216150: what
+ * a state change's flush and an unload call) zeroes. */
+#define ROADS_TEX_VTABLE 0x00301FF0u
+static int roads_tex_loaded(uint32_t e)
+{
+    return e && guest_u32(e) == ROADS_TEX_VTABLE && guest_u32(e + 0x44u) != 0;
+}
+
 static void roads_check_held(int again)
 {
     for (unsigned t = 0; t < 16u; t++) {
@@ -369,21 +381,36 @@ static void roads_check_held(int again)
         if (!(g_roads_used & (1u << t)) || !h)
             continue;
         uint32_t e = roads_tex_entry(h);
-        uint32_t data = e ? guest_u32(e + 0x10u) : 0;
-        unsigned state = e ? roads_g8(e + 0x20u) : 0xFFu, refs = e ? roads_g16(e + 0x1Au) : 0;
+        const uint32_t tex = e ? guest_u32(e + 0x44u) : 0, pixels = e ? guest_u32(e + 0x48u) : 0;
+        const int loaded = roads_tex_loaded(e);
+        unsigned state = e ? roads_g8(e + 0x20u) : 0xFFu, res = e ? roads_g8(e + 0x22u) : 0xFFu,
+                 refs = e ? roads_g16(e + 0x1Au) : 0;
         if (again && g_roads_state_lines < 400u) {
             g_roads_state_lines++;
             xbox_preview_log_sample("roads", "world drawn again: decal texture slot %u handle %08X entry %08X "
-                                   "data %08X state %u level-1 refs %u%s", t, h, e, data, state, refs,
-                                   e && !data ? " (freed)" : "");
+                                   "texture %08X pixels %08X state %u list %u level-1 refs %u (%s)", t, h, e, tex,
+                                   pixels, state, res, refs, !e ? "not in the manager" : loaded ? "loaded" : "freed");
         }
-        if (e && !data && state == 4u) {
+        /* 0.491: held again whenever it isn't loaded, whatever its state
+         * (0.486-0.490 only at state 4, and read "loaded" from the wrong
+         * field), or added back when it has left the manager */
+        if (!loaded) {
             g_roads_repins++;
             if (g_roads_repins <= 200u)
-                xbox_preview_log_sample("roads", "decal texture slot %u (handle %08X) freed (state %u, %u refs): "
-                                       "holding it again (re-pin %u)", t, h, state, refs, g_roads_repins);
-            roads_manager(0x001F7AF0u, h);
+                xbox_preview_log_sample("roads", "decal texture slot %u (handle %08X) %s (state %u, list %u, %u refs): "
+                                       "holding it again (re-pin %u)", t, h, e ? "not loaded" : "not in the manager",
+                                       state, res, refs, g_roads_repins);
+            if (e)
+                roads_manager(0x001F7AF0u, h);
             roads_manager(0x001F7A70u, h);
+            static unsigned after;
+            const uint32_t e2 = roads_tex_entry(h);
+            if (after < 60u) {
+                after++;
+                xbox_preview_log_sample("roads", "decal texture slot %u (handle %08X) after the re-pin: %s", t, h,
+                                       roads_tex_loaded(e2) ? "loaded" : e2 ? "still not loaded (drawn as it loads?)"
+                                                                            : "still not in the manager");
+            }
         }
     }
 }
@@ -423,9 +450,11 @@ static void roads_tex_scan(unsigned at_s)
         n++;
         const unsigned refs = (unsigned)roads_g16(e + 0x18u) + roads_g16(e + 0x1Au) + roads_g16(e + 0x1Cu) +
                               roads_g16(e + 0x1Eu);
-        if (guest_u32(e + 0x10u))
+        if (guest_u32(e) != ROADS_TEX_VTABLE)
+            continue;
+        if (roads_tex_loaded(e))
             loaded++;
-        else if (refs && roads_g8(e + 0x20u) == 4u) {
+        else if (refs) {
             freed++;
             if (listed < 32u && used < sizeof(list) - 12u) {
                 listed++;
@@ -573,14 +602,14 @@ void recomp_roads_draw(uint32_t slot)
              * manager (a junction drawn red is a freed texture; green and
              * still sand without the tint is something else, a stage state) */
             const uint32_t e = roads_tex_entry(tex);
-            g_roads_tint_colour = !tex ? 0xFFFFFFFFu : !e ? 0xFFFFFF00u : guest_u32(e + 0x10u) ? 0xFF00FF00u
-                                                                                                : 0xFFFF0000u;
+            g_roads_tint_colour = !tex ? 0xFFFFFFFFu : !e ? 0xFFFFFF00u : roads_tex_loaded(e) ? 0xFF00FF00u
+                                                                                              : 0xFFFF0000u;
             static uint32_t said_state[16];
             if (dtex < 16u && said_state[dtex] != g_roads_tint_colour) {
                 said_state[dtex] = g_roads_tint_colour;
                 xbox_preview_log_sample("roads", "road_tint=2: slot %u (handle %08X, entry %08X) now %s", dtex, tex,
                                         e, !tex ? "no texture" : !e ? "not in the manager"
-                                           : guest_u32(e + 0x10u) ? "loaded" : "freed");
+                                           : roads_tex_loaded(e) ? "loaded" : "freed");
             }
         }
         if (!tex || verts < 3)
