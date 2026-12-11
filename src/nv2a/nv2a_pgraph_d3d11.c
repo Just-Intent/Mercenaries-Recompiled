@@ -1214,8 +1214,30 @@ static void apply_guest_polygon_offset(void)
     }
 }
 
+/* Foundry 0.500: how many draws had the guest's fog on (and its colour and
+ * mode then), read and reset by the port's 5 s log (pgraph_d3d11_fog_stats),
+ * to show which fog a map's "fog" override actually reaches. */
+static uint32_t g_fog_draws_on, g_fog_draws_off, g_fog_last_colour, g_fog_last_mode, g_fog_last_gen;
+void pgraph_d3d11_fog_stats(uint32_t *on, uint32_t *off, uint32_t *colour, uint32_t *mode, uint32_t *gen)
+{
+    *on = g_fog_draws_on;
+    *off = g_fog_draws_off;
+    *colour = g_fog_last_colour;
+    *mode = g_fog_last_mode;
+    *gen = g_fog_last_gen;
+    g_fog_draws_on = g_fog_draws_off = 0;
+}
+
 static void apply_guest_render_states(IDirect3DDevice8 *dev)
 {
+    if (g_pg.fog_enable) {
+        g_fog_draws_on++;
+        g_fog_last_colour = g_pg.fog_color;
+        g_fog_last_mode = g_pg.fog_mode;
+        g_fog_last_gen = g_pg.fog_gen_mode;
+    } else {
+        g_fog_draws_off++;
+    }
     uint32_t color_write_mask = 0u;
 
     /* NV2A stores B/G/R/A enables in bits 0/8/16/24, while D3D8 uses

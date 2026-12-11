@@ -31,6 +31,9 @@ void pgraph_d3d11_init(void);
 /* Shut down and release resources. */
 void pgraph_d3d11_shutdown(void);
 void pgraph_d3d11_set_haze_mode(int mode);
+/* Foundry 0.500: draws with the guest fog on/off since the last call, and the
+ * last fog colour (D3DCOLOR), mode and gen mode used with it on. */
+void pgraph_d3d11_fog_stats(uint32_t *on, uint32_t *off, uint32_t *colour, uint32_t *mode, uint32_t *gen);
 
 /* Select the physical size used for the Xbox 640x480 render surface while
  * preserving the guest's logical coordinates. This is true internal

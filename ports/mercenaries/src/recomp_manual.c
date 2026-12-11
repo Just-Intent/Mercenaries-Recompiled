@@ -21884,6 +21884,27 @@ int recomp_ai_keep_full(uint32_t ai, uint32_t state)
     return 0;
 }
 
+/* Foundry 0.500: the world fog actually drawn, every 5 s: the game's three
+ * fog values (0x30F278 start, 0x30F27C end, 0x30F280 colour, written each
+ * frame into the fog state by 0x211490; a map's "fog" changes them through
+ * Foundry Console's Foundry_MapFog) and how many draws had the GPU's fog on,
+ * with the colour, mode and gen mode they used. */
+void pgraph_d3d11_fog_stats(uint32_t *on, uint32_t *off, uint32_t *colour, uint32_t *mode, uint32_t *gen);
+static void recomp_fog_log(void)
+{
+    uint32_t on = 0, off = 0, colour = 0, mode = 0, gen = 0;
+    float start, end;
+    const uint32_t c = guest_u32(0x30F280u);
+    pgraph_d3d11_fog_stats(&on, &off, &colour, &mode, &gen);
+    memcpy(&start, guest_ptr(0x30F278u), 4);
+    memcpy(&end, guest_ptr(0x30F27Cu), 4);
+    xbox_preview_log_sample("guest-snapshot",
+        "fog: the game's values: colour %u %u %u, clear to %.0f, full at %.0f; drawn: %u draws with fog on, %u off "
+        "(last on: colour %u %u %u, mode %X, gen %X)",
+        (c >> 16) & 0xFFu, (c >> 8) & 0xFFu, c & 0xFFu, start, end, on, off,
+        (colour >> 16) & 0xFFu, (colour >> 8) & 0xFFu, colour & 0xFFu, mode, gen);
+}
+
 static LARGE_INTEGER g_ai_tick_start, g_ai_tick_freq, g_ai_frame_last;
 static double g_ai_sum_ms, g_ai_max_ms, g_ai_frame_sum_ms, g_ai_frame_max_ms, g_ai_log_s;
 static unsigned g_ai_ticks, g_ai_peak, g_ai_slowed_peak;
@@ -21937,6 +21958,7 @@ void recomp_ai_tick_end(void)
                                     g_ai_kept_under, g_ai_kept_near, g_ai_player_seen ? "" : ", player not found",
                                     g_ai_let_slow);
         g_ai_kept_under = g_ai_kept_near = g_ai_let_slow = 0;
+        recomp_fog_log();
         g_ai_ticks = 0;
         g_ai_sum_ms = g_ai_max_ms = g_ai_frame_sum_ms = g_ai_frame_max_ms = g_ai_log_s = 0;
         g_ai_peak = g_ai_slowed_peak = 0;
