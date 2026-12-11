@@ -183,14 +183,17 @@ static void roads_choose(uint32_t patches)
 
 typedef struct { double x, z; int64_t qx, qz, qy; } roads_grid_vertex;
 
+static float cover_drawn(int col, int row);   /* ground_cover.h: a cover's height, or NaN */
+
 static void roads_grid(int c, int r, roads_grid_vertex *g)
 {
+    float drawn = cover_drawn(c, r);      /* foundry 0.505: on the ground as drawn */
     double cell = roads_gf(ROADS_SPACING), sxz = roads_gf(ROADS_SCALE_XZ), sy = roads_gf(ROADS_SCALE_Y);
     g->x = c * cell - roads_gf(ROADS_ORIGIN_X);
     g->z = r * cell - roads_gf(ROADS_ORIGIN_Z);
     g->qx = (int64_t)floor((g->x + 8192.0) * sxz);
     g->qz = (int64_t)floor((g->z + 8192.0) * sxz);
-    g->qy = (int64_t)floor(((double)roads_height(c, r) + 1024.0) * sy);
+    g->qy = (int64_t)floor(((double)(drawn == drawn ? drawn : roads_height(c, r)) + 1024.0) * sy);
 }
 
 /* One road vertex in the terrain's format. */

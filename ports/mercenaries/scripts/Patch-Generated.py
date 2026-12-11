@@ -243,6 +243,23 @@ def patch_homing_reticle_proportions(text: str) -> str:
     return text[:match.start()] + body + text[match.end():]
 
 
+def patch_terrain_drawn_heights(text: str) -> str:
+    """Foundry 0.505 (ground_cover.h): the terrain renderer's height lookups
+    (0x146A10 called from 0x21BCF0-0x21EFFF: the patch builders' layer,
+    single-pass and decal vertices and the other terrain vertex writers) read
+    a cover's height where the map lists one; physics, AI and placement call
+    0x146A10 from elsewhere and keep the ground's own."""
+    call = "PUSH32(esp, 0); sub_00146A10(); /* call 0x00146A10 */"
+    hook = " { void recomp_drawn_height(uint32_t); recomp_drawn_height(esp); }   /* foundry 0.505 */"
+
+    def fix(m):
+        if not 0x21BCF0 <= int(m[2], 16) < 0x21F000 or m[1].endswith(hook):
+            return m[0]
+        return m[1] + hook + m[0][len(m[1]):]
+    return re.sub(r"(    " + re.escape(call) + r"(?:" + re.escape(hook) + r")?)(?=\n(?:[ \t]*\n)*loc_([0-9A-F]{8}): ;)",
+                  lambda m: fix(m), text)
+
+
 def patch_save_browser_stack_flags(text: str) -> str:
     """Keep button event type separate from button identity after PUSH ESI."""
     for address, target in (('00188690','001886DC'),('00188760','001887A6')):
@@ -13923,6 +13940,7 @@ def patch_generated(    generated_root: Path, *, allow_missing: bool = False
         fixed = remove_experimental_traffic_admission(fixed)
         fixed = patch_reticle_proportions(fixed)
         fixed = patch_homing_reticle_proportions(fixed)
+        fixed = patch_terrain_drawn_heights(fixed)
         fixed = patch_simple_scalar_delete_flags(fixed)
         if fixed != text:
             applied.append(("simple scalar-delete stack flags", path))
