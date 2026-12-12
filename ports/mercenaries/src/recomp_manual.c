@@ -22614,7 +22614,7 @@ static int recomp_ownerless_check(uint32_t rec, uint32_t victim)
              * mission's mortar strike): all damage there, whoever's */
             const int nobody = guest_u32(e + 12u) != 0 || !attacker || type == 0x18u;
             static unsigned said;
-            if (said < 40u) {
+            if (said < 400u) {
                 said++;
                 xbox_preview_log_sample("strike", "damage in ownerless zone %u at %.0f, %.0f: type %X, attacker %08X, "
                                        "victim %08X: %s", i, x, z, type, attacker, victim,
@@ -22634,10 +22634,35 @@ static int recomp_ownerless_check(uint32_t rec, uint32_t victim)
  * 0x118280 / 0x118210 a script's Faction adjust / set, others the engine. */
 uint32_t g_recomp_mood_cause;
 static uint32_t g_mood_victim, g_mood_attacker, g_mood_victim_mask;
-void recomp_mood_kill_note(uint32_t victim, uint32_t attacker)
+/* 0.508: a kill inside a strike's "all" zone (Foundry_OwnerlessZone(..., true):
+ * a mission's mortar strike) changes no faction's mood, whoever the game
+ * names as the killer (Gaza: civilians at Shati died by a strike's shells
+ * charged to the player, 0.507). Returns 1 to skip 0x128E0's kill mood. */
+int recomp_mood_kill_note(uint32_t victim, uint32_t attacker)
 {
     g_mood_victim = victim;
     g_mood_attacker = attacker;
+    const uint32_t n = guest_u32(RECOMP_OWNERLESS_ZONES);
+    if (!n || n > 7u || !recomp_guard_guest_span(victim, 0xF0u))
+        return 0;
+    const float x = guest_f32(victim + 0xE0u), z = guest_f32(victim + 0xE8u);
+    for (uint32_t i = 0; i < n; i++) {
+        const uint32_t e = RECOMP_OWNERLESS_ZONES + 4u + 16u * i;
+        const float zx = guest_f32(e), zz = guest_f32(e + 4u), r2 = guest_f32(e + 8u);
+        if (guest_u32(e + 12u) && (x - zx) * (x - zx) + (z - zz) * (z - zz) <= r2) {
+            static unsigned said;
+            if (said < 200u) {
+                said++;
+                xbox_preview_log_sample("strike", "kill in strike zone %u at %.0f, %.0f: victim %08X (template %08X), "
+                                        "attacker %08X%s: no faction mood", i, x, z, victim,
+                                        recomp_actor_template_name(victim), attacker,
+                                        attacker && recomp_guard_guest_span(attacker, 4u) &&
+                                        guest_u32(attacker) == 0x2E32B8u ? " (the player)" : "");
+            }
+            return 1;
+        }
+    }
+    return 0;
 }
 static const char *recomp_mood_faction(uint32_t f)
 {

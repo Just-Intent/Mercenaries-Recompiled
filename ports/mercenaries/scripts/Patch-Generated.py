@@ -15435,7 +15435,7 @@ PATCHES += (
         'loc_00095DD0: ;\n    { void recomp_mood_set_log(uint32_t, uint32_t, uint32_t, float); recomp_mood_set_log(ecx, MEM32(esp + 4), MEM32(esp + 8), MEMF(esp + 0xC)); }   /* foundry 0.487 */\n    edx = MEM32(esp + 4);\n    eax = MEM32(esp + 8);\n'),
     GeneratedPatch('Mood kill victim at 000149B6',
         'loc_000149B6: ;\n    ecx = MEM32(esp + 0x28);\n',
-        'loc_000149B6: ;\n    { void recomp_mood_kill_note(uint32_t, uint32_t); recomp_mood_kill_note(esi, ebp); }   /* foundry 0.487 */\n    ecx = MEM32(esp + 0x28);\n'),
+        'loc_000149B6: ;\n    { int recomp_mood_kill_note(uint32_t, uint32_t); if (recomp_mood_kill_note(esi, ebp)) { esp += 4; goto loc_000149C2; } }   /* foundry 0.487; 0.508: no kill mood in a strike's zone (its 4th argument, 1.0, pushed at 000149A7, dropped) */\n    ecx = MEM32(esp + 0x28);\n'),
     # Foundry 0.487: a state change's texture flush, noted (the table looked at 5 s and 20 s on)
     GeneratedPatch('Texture flush note at 00179680',
         'loc_00179680: ;\n    PUSH32(esp, esi);\n    esi = MEM32(0x85BF18);\n',
