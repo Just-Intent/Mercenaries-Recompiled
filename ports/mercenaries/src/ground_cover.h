@@ -29,6 +29,13 @@ static uint8_t *g_cover_file;
 static size_t g_cover_file_size;
 static int g_cover_tried, g_cover_on = -1;
 static uint32_t g_cover_map;
+/* 0.530: the map a cover was chosen for: size and spacing too, not only the
+ * patch records (Gaza's gaza_tunnels: the records moved only after the new
+ * map's patches were built, so its cover matched once they'd been drawn
+ * without it), and while none matched it's looked for again every 4,096
+ * look-ups (the heights may still be loading at the first). */
+static int g_cover_for_size, g_cover_retry, g_cover_tries;
+static float g_cover_for_spacing;
 static float *g_cover_h;               /* size x size, NaN where the ground is drawn as it is */
 static int g_cover_size;
 static unsigned g_cover_count, g_cover_said;
@@ -57,10 +64,14 @@ static void cover_load_file(void)
     xbox_preview_log_event("cover", "cover.bin: %u bytes", (unsigned)g_cover_file_size);
 }
 
-/* This map's cover, when the patch records change (a map loaded). */
-static void cover_choose(uint32_t patches)
+/* This map's cover, when the map changes (size, spacing or patch records). quiet: a retry, logged only on a match. */
+static void cover_choose(uint32_t patches, int quiet)
 {
+    char seen[160] = "";
+    int seen_len = 0;
     g_cover_map = patches;
+    g_cover_for_size = (int16_t)roads_g16(ROADS_SIZE);
+    g_cover_for_spacing = roads_gf(ROADS_SPACING);
     free(g_cover_h);
     g_cover_h = NULL;
     g_cover_size = 0;
@@ -79,9 +90,25 @@ static void cover_choose(uint32_t patches)
         if (bytes < 84 || at + bytes > g_cover_file_size)
             break;
         int match = roads_u16(s + 8) == size && fabsf(roads_f32(s + 12) - spacing) < 1e-4f;
+        int why = match ? -1 : -2;
         for (unsigned i = 0; match && i < 8; i++) {
             const uint8_t *p = s + 16 + 8 * i;
             match = fabsf(roads_height(roads_u16(p), roads_u16(p + 2)) - roads_f32(p + 4)) < 0.01f;
+            if (!match)
+                why = (int)i;
+        }
+        if (!match && seen_len < (int)sizeof(seen) - 80) {
+            /* what it was keyed to and what the map had */
+            if (why == -2)
+                seen_len += snprintf(seen + seen_len, sizeof(seen) - seen_len, "; a cover for %ux%u at %.1f m",
+                                     roads_u16(s + 8), roads_u16(s + 8), roads_f32(s + 12));
+            else {
+                const uint8_t *p = s + 16 + 8 * why;
+                seen_len += snprintf(seen + seen_len, sizeof(seen) - seen_len,
+                                     "; a cover for %ux%u: height at %u,%u %.2f m, the map's %.2f m",
+                                     roads_u16(s + 8), roads_u16(s + 8), roads_u16(p), roads_u16(p + 2),
+                                     roads_f32(p + 4), roads_height(roads_u16(p), roads_u16(p + 2)));
+            }
         }
         if (match && size > 0 && size <= 1024) {
             unsigned count = roads_u32(s + 80), i, lifted = 0;
@@ -102,14 +129,15 @@ static void cover_choose(uint32_t patches)
                 }
             }
             g_cover_size = size;
-            xbox_preview_log_event("cover", "map %dx%d matched: the ground drawn at a cover's heights at %u "
-                                   "vertices (%u above the ground's own), physics kept", size, size, g_cover_count,
-                                   lifted);
+            xbox_preview_log_event("cover", "map %dx%d matched%s: the ground drawn at a cover's heights at %u "
+                                   "vertices (%u above the ground's own), physics kept", size, size,
+                                   quiet ? " (looked for again)" : "", g_cover_count, lifted);
             return;
         }
         at += bytes;
     }
-    xbox_preview_log_event("cover", "map %dx%d: no cover for it", size, size);
+    if (!quiet)
+        xbox_preview_log_event("cover", "map %dx%d at %.1f m: no cover for it%s", size, size, spacing, seen);
 }
 
 /* The drawn height at a grid vertex: the cover's, or NaN (the ground's own). */
@@ -122,8 +150,17 @@ static float cover_drawn(int col, int row)
     if (!g_cover_on || !g_xbox_mem_offset)
         return NAN;
     uint32_t patches = guest_u32(COVER_PATCHES);
-    if (patches != g_cover_map)
-        cover_choose(patches);
+    if (patches != g_cover_map || (int16_t)roads_g16(ROADS_SIZE) != g_cover_for_size ||
+        roads_gf(ROADS_SPACING) != g_cover_for_spacing) {
+        g_cover_retry = 0;
+        g_cover_tries = 0;
+        cover_choose(patches, 0);
+    } else if (!g_cover_h && g_cover_file && g_cover_tries < 64 && ++g_cover_retry >= 4096) {
+        /* none matched: the heights may not have been in yet; looked for again a while */
+        g_cover_retry = 0;
+        g_cover_tries++;
+        cover_choose(patches, 1);
+    }
     if (!g_cover_h || g_cover_size <= 0)
         return NAN;
     /* 0x146A10 wraps its column and row into the grid */
