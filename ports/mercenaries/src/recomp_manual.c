@@ -22591,6 +22591,36 @@ static void recomp_player_hit_note(uint32_t rec, uint32_t victim)
     }
 }
 
+/* foundry 0.523: the collision routine 0x1AA640 (two bodies' shapes tested
+ * against each other: a mesh's children asked for by +0x34, released by
+ * +0x14) calls through each shape's method table without a look. Gaza crashed
+ * there twice (0.400, and 2026-12-12 as a strike burnt a retail house down:
+ * the second body's shape held the house's transform, -1317.75 read as a
+ * method table). Each call site in Patch-Generated.py asks this first: the
+ * shape readable, its method table in the game's image, that slot a function
+ * the game has. A bad one is no contact (the routine leaves as its own early
+ * exits do); each is logged ("collision"). */
+int recomp_collision_shape_ok(uint32_t shape, uint32_t slot, uint32_t site)
+{
+    uint32_t vt = 0, fn = 0;
+    if (recomp_guard_guest_span(shape, 8u)) {
+        vt = guest_u32(shape);
+        if (vt >= 0x10000u && vt < 0x400000u && !(vt & 3u)) {
+            fn = guest_u32(vt + slot);
+            if (recomp_lookup_manual(fn) || recomp_lookup(fn))
+                return 1;
+        }
+    }
+    static unsigned said, n;
+    n++;
+    if (said < 200u) {
+        said++;
+        xbox_preview_log_sample("collision", "bad shape %08X at %08X (method table %08X, slot +%X: %08X): "
+                                "no contact (%u so far)", shape, site, vt, slot, fn, n);
+    }
+    return 0;
+}
+
 static int recomp_ownerless_check(uint32_t rec, uint32_t victim);
 int recomp_ownerless_damage(uint32_t rec, uint32_t victim)
 {

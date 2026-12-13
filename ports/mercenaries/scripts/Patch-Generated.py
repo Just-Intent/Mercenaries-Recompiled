@@ -15435,7 +15435,7 @@ PATCHES += (
         'loc_00095DD0: ;\n    { void recomp_mood_set_log(uint32_t, uint32_t, uint32_t, float); recomp_mood_set_log(ecx, MEM32(esp + 4), MEM32(esp + 8), MEMF(esp + 0xC)); }   /* foundry 0.487 */\n    edx = MEM32(esp + 4);\n    eax = MEM32(esp + 8);\n'),
     GeneratedPatch('Mood kill victim at 000149B6',
         'loc_000149B6: ;\n    ecx = MEM32(esp + 0x28);\n',
-        'loc_000149B6: ;\n    { int recomp_mood_kill_note(uint32_t, uint32_t); if (recomp_mood_kill_note(esi, ebp)) { esp += 4; goto loc_000149C2; } }   /* foundry 0.487; 0.508: no kill mood in a strike's zone (its 4th argument, 1.0, pushed at 000149A7, dropped) */\n    ecx = MEM32(esp + 0x28);\n'),
+        'loc_000149B6: ;\n    { int recomp_mood_kill_note(uint32_t, uint32_t); if (recomp_mood_kill_note(esi, ebp)) { esp += 4; goto loc_000149C2; } }   /* foundry 0.487; 0.508: no kill mood in a strike zone (its 4th argument, 1.0, pushed at 000149A7, dropped) */\n    ecx = MEM32(esp + 0x28);\n'),
     # Foundry 0.487: a state change's texture flush, noted (the table looked at 5 s and 20 s on)
     GeneratedPatch('Texture flush note at 00179680',
         'loc_00179680: ;\n    PUSH32(esp, esi);\n    esi = MEM32(0x85BF18);\n',
@@ -15457,6 +15457,30 @@ PATCHES += (
     GeneratedPatch("No fines switch at 00014D5D",
         "loc_00014D5D: ;\n    eax = MEM32(esp + 0x14);\n    if (TEST_Z(eax, eax)) goto loc_00014DEE; /* je: equal / zero */",
         "loc_00014D5D: ;\n    if (MEM8(0x87BF00u) && (MEM32(esp + 0x14) || MEM32(esp + 0x1C))) goto loc_00014EC9;   /* foundry: no collateral or press fine (Foundry_MapFines) */\n    eax = MEM32(esp + 0x14);\n    if (TEST_Z(eax, eax)) goto loc_00014DEE; /* je: equal / zero */"),
+)
+
+
+# Foundry 0.523: the collision routine 0x1AA640 checks each shape's method
+# table before calling through it (recomp_collision_shape_ok); a bad one is
+# no contact. Before the work array is set up it leaves by 001AAD12 (as the
+# bounding-box miss does); after, by 001AACE5 with the array in edx (as the
+# loop's own end does), which frees it.
+PATCHES += (
+    GeneratedPatch("Collision shape check at 001AA68A (first body, +0x18)",
+        "loc_001AA68A: ;\n    eax = MEM32(ebp + 0x10);\n",
+        "loc_001AA68A: ;\n    { int recomp_collision_shape_ok(uint32_t, uint32_t, uint32_t); if (!recomp_collision_shape_ok(MEM32(MEM32(ebp + 8)), 0x18u, 0x1AA68Au)) goto loc_001AAD12; }   /* foundry 0.523 */\n    eax = MEM32(ebp + 0x10);\n"),
+    GeneratedPatch("Collision shape check at 001AA72A (second body, +0x30)",
+        "loc_001AA72A: ;\n    ecx = esp + 0x18C;\n",
+        "loc_001AA72A: ;\n    { int recomp_collision_shape_ok(uint32_t, uint32_t, uint32_t); if (!recomp_collision_shape_ok(MEM32(ebx), 0x30u, 0x1AA72Au)) goto loc_001AAD12; }   /* foundry 0.523 */\n    ecx = esp + 0x18C;\n"),
+    GeneratedPatch("Collision shape check at 001AAB0F (child, +0x34)",
+        "loc_001AAB0F: ;\n    ecx = MEM32(esp + 0x60);\n",
+        "loc_001AAB0F: ;\n    { int recomp_collision_shape_ok(uint32_t, uint32_t, uint32_t); if (!recomp_collision_shape_ok(MEM32(esp + 0x60), 0x34u, 0x1AAB0Fu)) { edx = MEM32(esp + 0x180); goto loc_001AACE5; } }   /* foundry 0.523 */\n    ecx = MEM32(esp + 0x60);\n"),
+    GeneratedPatch("Collision shape check at 001AABD7 (child, +0x34)",
+        "loc_001AABD7: ;\n    edi = MEM32(esi);\n",
+        "loc_001AABD7: ;\n    { int recomp_collision_shape_ok(uint32_t, uint32_t, uint32_t); if (!recomp_collision_shape_ok(MEM32(esp + 0x60), 0x34u, 0x1AABD7u)) { edx = MEM32(esp + 0x180); goto loc_001AACE5; } }   /* foundry 0.523 */\n    edi = MEM32(esi);\n"),
+    GeneratedPatch("Collision shape check at 001AABBF (child released, +0x14)",
+        "loc_001AABBF: ;\n    ecx = eax;\n    eax = MEM32(ecx);\n",
+        "loc_001AABBF: ;\n    { int recomp_collision_shape_ok(uint32_t, uint32_t, uint32_t); if (!recomp_collision_shape_ok(eax, 0x14u, 0x1AABBFu)) goto loc_001AABC6; }   /* foundry 0.523: a bad child isn't released */\n    ecx = eax;\n    eax = MEM32(ecx);\n"),
 )
 
 
