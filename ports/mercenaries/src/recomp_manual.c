@@ -21989,6 +21989,42 @@ void recomp_script_group_full(uint32_t group, uint32_t script)
                            (script >= 0x10000u && script < 0x04000000u) ? guest_u32(script) : 0u);
 }
 
+/* foundry 0.537: the loaded-script table's fill. Full: a script past
+ * 2047 is left out (a script can't find it by name) rather than spinning
+ * for ever looking for an empty slot; logged for the first 8. Note: after
+ * each record's scripts load (loaded 1) and each group's unload (0), how
+ * many are in and how many script groups are loaded (the chain at 0x371B7C,
+ * next at +0xC), logged when the count changes. */
+void recomp_script_table_full(uint32_t script)
+{
+    static unsigned shown;
+    const uint32_t count = guest_u32(0x371B84u), size = guest_u32(0x371B80u);
+    const uint32_t hash = (script >= 0x10000u && script < 0x04000000u) ? guest_u32(script) : 0u;
+    if (shown >= 8u)
+        return;
+    shown++;
+    xbox_preview_log_event("guest-snapshot", "script table full (%u of %u): script %08X (name hash %08X) left out", count, size, script, hash);
+    fprintf(stderr, "[SCRIPT-TABLE] full (%u of %u): script %08X left out\n", count, size, hash);
+}
+
+void recomp_script_table_note(int loaded)
+{
+    static uint32_t last = 0xFFFFFFFFu;
+    const uint32_t count = guest_u32(0x371B84u), size = guest_u32(0x371B80u);
+    uint32_t groups = 0, scripts = 0, g = guest_u32(0x371B7Cu);
+    for (; g >= 0x10000u && g < 0x04000000u && groups < 256u; g = guest_u32(g + 0xCu)) {
+        groups++;
+        scripts += guest_u32(g + 4u);
+    }
+    if (count == last)
+        return;
+    last = count;
+    xbox_preview_log_event("guest-snapshot", "script table: %u of %u after a %s; %u script groups loaded, listing %u",
+                           count, size, loaded ? "record's scripts loaded" : "group's unload", groups, scripts);
+    fprintf(stderr, "[SCRIPT-TABLE] %u of %u after a %s; %u groups listing %u\n",
+            count, size, loaded ? "load" : "unload", groups, scripts);
+}
+
 void recomp_script_table_unlink(uint32_t script)
 {
     static unsigned said;

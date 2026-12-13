@@ -15487,5 +15487,34 @@ PATCHES += (
 )
 
 
+# Foundry 0.537: the loaded-script table (size 0x371B80, count 0x371B84,
+# values 0x371B88, keys 0x371B8C; made once at start by 0x112430 with 512)
+# is filled by 0x112440 for each script a record loads, through 0x1F2A60,
+# which probes for a free slot with no limit: with 511 in, the next one spun
+# for ever (Gaza, 2026-12-13, after 80 minutes and a dozen contracts and HQ
+# visits, loading sw_mafia21 out of the Settler HQ: main thread in 0x1F2A60
+# from 0x112440 under Level_Load, mask 0x1FF). Now 2048 slots; one past 2047
+# is refused and logged ([SCRIPT-TABLE] full), never inserted; and how full
+# it is, with the script groups loaded, is logged after each record's
+# scripts and each group's unload ([SCRIPT-TABLE]), so a growth shows.
+PATCHES += (
+    GeneratedPatch("Loaded-script table of 2048 at 00112430",
+        "loc_00112430: ;\n    PUSH32(esp, 0x200);\n    ecx = 0x371B7C;\n",
+        "loc_00112430: ;\n    PUSH32(esp, 0x800);   /* foundry 0.537: 2048 slots (retail 512; Gaza's loads filled it) */\n    ecx = 0x371B7C;\n"),
+    GeneratedPatch("Loaded-script table keeps a slot free at 001124A4",
+        "    else { void recomp_script_group_full(uint32_t, uint32_t); recomp_script_group_full(eax, esi); }   /* foundry 0.464: never past the group's array */\n    eax = MEM32(0x371B7C);\n    ecx = MEM32(0x371B80);\n",
+        "    else { void recomp_script_group_full(uint32_t, uint32_t); recomp_script_group_full(eax, esi); }   /* foundry 0.464: never past the group's array */\n"
+        "    if (MEM32(0x371B84) + 1u >= MEM32(0x371B80)) {   /* foundry 0.537: the table keeps a slot empty (its find and add probe to one) */\n"
+        "        void recomp_script_table_full(uint32_t); recomp_script_table_full(esi);\n        goto loc_001124E8;\n    }\n"
+        "    eax = MEM32(0x371B7C);\n    ecx = MEM32(0x371B80);\n"),
+    GeneratedPatch("Loaded-script table logged after a record's scripts at 001124F7",
+        "loc_001124F7: ;\n    POP32(esp, esi);\n",
+        "loc_001124F7: ;\n    { void recomp_script_table_note(int); recomp_script_table_note(1); }   /* foundry 0.537 */\n    POP32(esp, esi);\n"),
+    GeneratedPatch("Loaded-script table logged after a group's unload at 00112500",
+        "    ecx = 0x371B7C;\n    g_seh_ebp = ebp; sub_001123C0(); return; /* tail jmp 0x001123C0 */\n",
+        "    ecx = 0x371B7C;\n    g_seh_ebp = ebp; sub_001123C0();\n    { void recomp_script_table_note(int); recomp_script_table_note(0); }   /* foundry 0.537 */\n    return; /* tail jmp 0x001123C0 */\n"),
+)
+
+
 if __name__ == "__main__":
     main()
