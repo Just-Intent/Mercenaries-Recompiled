@@ -22621,6 +22621,35 @@ int recomp_collision_shape_ok(uint32_t shape, uint32_t slot, uint32_t site)
     return 0;
 }
 
+/* foundry 0.526: a bad child shape found inside the pair loops (001AAB0F,
+ * 001AABD7) no longer leaves by 001AACE5. That skipped sub_001AA4C0, which
+ * hands the routine's scratch block (the local at esp+0x2C, from the Havok
+ * stack allocator at 0x4409AC) back: the allocator was left out of step and
+ * the next Havok user read garbage (Gaza 2026-12-12 22:43, the obstacle
+ * manager 0x12D160 31 ms after the guard, a pointer of 0x10000). Now the loop
+ * ends as it does after its last pair: the results so far are kept (this
+ * returns their count, for esp+0x30) and the routine's own end copies them,
+ * releases the block and frees the work array. Logged with the two bodies. */
+uint32_t recomp_collision_stop(uint32_t site, uint32_t base, uint32_t write, uint32_t a, uint32_t b)
+{
+    const uint32_t kept = (write >= base && write - base < 0x100000u) ? (write - base) / 12u : 0u;
+    static unsigned said;
+    if (said < 200u) {
+        said++;
+        uint32_t w[2][4] = {{0}};
+        const uint32_t body[2] = {a, b};
+        for (int i = 0; i < 2; i++)
+            if (recomp_guard_guest_span(body[i], 16u))
+                for (int j = 0; j < 4; j++)
+                    w[i][j] = guest_u32(body[i] + 4u * (uint32_t)j);
+        xbox_preview_log_sample("collision", "at %08X: pair loop stopped, %u contacts kept, scratch released; "
+                                "bodies %08X (%08X %08X %08X %08X) and %08X (%08X %08X %08X %08X)",
+                                site, kept, a, w[0][0], w[0][1], w[0][2], w[0][3],
+                                b, w[1][0], w[1][1], w[1][2], w[1][3]);
+    }
+    return kept;
+}
+
 static int recomp_ownerless_check(uint32_t rec, uint32_t victim);
 int recomp_ownerless_damage(uint32_t rec, uint32_t victim)
 {

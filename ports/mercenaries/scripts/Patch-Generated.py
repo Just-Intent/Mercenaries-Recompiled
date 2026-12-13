@@ -15465,6 +15465,9 @@ PATCHES += (
 # no contact. Before the work array is set up it leaves by 001AAD12 (as the
 # bounding-box miss does); after, by 001AACE5 with the array in edx (as the
 # loop's own end does), which frees it.
+# 0.526: in the pair loops (001AAB0F, 001AABD7) it ends the loop instead
+# (001AAC4C, the results so far kept): 001AACE5 skipped releasing the
+# routine's Havok scratch block (sub_001AA4C0), see recomp_collision_stop.
 PATCHES += (
     GeneratedPatch("Collision shape check at 001AA68A (first body, +0x18)",
         "loc_001AA68A: ;\n    eax = MEM32(ebp + 0x10);\n",
@@ -15474,10 +15477,10 @@ PATCHES += (
         "loc_001AA72A: ;\n    { int recomp_collision_shape_ok(uint32_t, uint32_t, uint32_t); if (!recomp_collision_shape_ok(MEM32(ebx), 0x30u, 0x1AA72Au)) goto loc_001AAD12; }   /* foundry 0.523 */\n    ecx = esp + 0x18C;\n"),
     GeneratedPatch("Collision shape check at 001AAB0F (child, +0x34)",
         "loc_001AAB0F: ;\n    ecx = MEM32(esp + 0x60);\n",
-        "loc_001AAB0F: ;\n    { int recomp_collision_shape_ok(uint32_t, uint32_t, uint32_t); if (!recomp_collision_shape_ok(MEM32(esp + 0x60), 0x34u, 0x1AAB0Fu)) { edx = MEM32(esp + 0x180); goto loc_001AACE5; } }   /* foundry 0.523 */\n    ecx = MEM32(esp + 0x60);\n"),
+        "loc_001AAB0F: ;\n    { int recomp_collision_shape_ok(uint32_t, uint32_t, uint32_t); uint32_t recomp_collision_stop(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t); if (!recomp_collision_shape_ok(MEM32(esp + 0x60), 0x34u, 0x1AAB0Fu)) { MEM32(esp + 0x30) = recomp_collision_stop(0x1AAB0Fu, MEM32(esp + 0x2C), ebx, MEM32(ebp + 8), MEM32(ebp + 0x10)); goto loc_001AAC4C; } }   /* foundry 0.526 */\n    ecx = MEM32(esp + 0x60);\n"),
     GeneratedPatch("Collision shape check at 001AABD7 (child, +0x34)",
         "loc_001AABD7: ;\n    edi = MEM32(esi);\n",
-        "loc_001AABD7: ;\n    { int recomp_collision_shape_ok(uint32_t, uint32_t, uint32_t); if (!recomp_collision_shape_ok(MEM32(esp + 0x60), 0x34u, 0x1AABD7u)) { edx = MEM32(esp + 0x180); goto loc_001AACE5; } }   /* foundry 0.523 */\n    edi = MEM32(esi);\n"),
+        "loc_001AABD7: ;\n    { int recomp_collision_shape_ok(uint32_t, uint32_t, uint32_t); uint32_t recomp_collision_stop(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t); if (!recomp_collision_shape_ok(MEM32(esp + 0x60), 0x34u, 0x1AABD7u)) { MEM32(esp + 0x30) = recomp_collision_stop(0x1AABD7u, MEM32(esp + 0x2C), ebx, MEM32(ebp + 8), MEM32(ebp + 0x10)); goto loc_001AAC4C; } }   /* foundry 0.526 */\n    edi = MEM32(esi);\n"),
     GeneratedPatch("Collision shape check at 001AABBF (child released, +0x14)",
         "loc_001AABBF: ;\n    ecx = eax;\n    eax = MEM32(ecx);\n",
         "loc_001AABBF: ;\n    { int recomp_collision_shape_ok(uint32_t, uint32_t, uint32_t); if (!recomp_collision_shape_ok(eax, 0x14u, 0x1AABBFu)) goto loc_001AABC6; }   /* foundry 0.523: a bad child isn't released */\n    ecx = eax;\n    eax = MEM32(ecx);\n"),
