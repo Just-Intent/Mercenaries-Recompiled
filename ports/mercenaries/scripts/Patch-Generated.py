@@ -15302,7 +15302,7 @@ PATCHES += (
         'loc_0011F7DA: ;\n    { int recomp_script_buffer_ok(uint32_t, uint32_t); if (!recomp_script_buffer_ok(eax, esi)) { esp += 0x10; POP32(esp, edi); goto loc_0011F822; } }   /* foundry 0.363: no buffer, not unpacked */\n    edx = MEM32(esi + 0xC);\n    edi = eax;\n'),
     GeneratedPatch('Script group unload removes its own entries at 001123D8',
         'loc_001123D8: ;\n    edx = MEM32(esi + 4);\n    ecx = MEM32(esi + 8);\n    edx--;\n    MEM32(esi + 4) = edx;\n    edi = edx;\n    edx = MEM32(ecx + edi * 4);\n    eax = MEM32(edx);\n',
-        'loc_001123D8: ;\n    edx = MEM32(esi + 4);\n    ecx = MEM32(esi + 8);\n    edx--;\n    MEM32(esi + 4) = edx;\n    edi = edx;\n    edx = MEM32(ecx + edi * 4);\n    { void recomp_script_table_unlink(uint32_t); recomp_script_table_unlink(edx); }   /* foundry 0.424: the group\'s own entry removed */\n    eax = MEM32(edx);\n'),
+        'loc_001123D8: ;\n    edx = MEM32(esi + 4);\n    ecx = MEM32(esi + 8);\n    edx--;\n    MEM32(esi + 4) = edx;\n    edi = edx;\n    edx = MEM32(ecx + edi * 4);\n    { int recomp_script_table_remove(uint32_t); if (recomp_script_table_remove(edx)) goto loc_001123F1; }   /* foundry 0.542: the group\'s own entry removed by its slot */\n    eax = MEM32(edx);\n'),
     GeneratedPatch('Hidden joints after the pose 1',
         '    PUSH32(esp, 0); sub_00203D60(); /* call 0x00203D60 */\n\nloc_00204985: ;\n',
         '    PUSH32(esp, 0); sub_00203D60(); /* call 0x00203D60 */\n    { void recomp_hidden_joints_apply(void); recomp_hidden_joints_apply(); }   /* foundry 0.377: hidden joints after the pose */\n\nloc_00204985: ;\n'),

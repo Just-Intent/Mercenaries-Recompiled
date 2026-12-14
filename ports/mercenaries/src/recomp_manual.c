@@ -22007,6 +22007,7 @@ void recomp_script_table_full(uint32_t script)
     fprintf(stderr, "[SCRIPT-TABLE] full (%u of %u): script %08X left out\n", count, size, hash);
 }
 
+static void script_table_strays(uint32_t count, uint32_t listed);
 void recomp_script_table_note(int loaded)
 {
     static uint32_t last = 0xFFFFFFFFu;
@@ -22021,39 +22022,111 @@ void recomp_script_table_note(int loaded)
     last = count;
     xbox_preview_log_event("guest-snapshot", "script table: %u of %u after a %s; %u script groups loaded, listing %u",
                            count, size, loaded ? "record's scripts loaded" : "group's unload", groups, scripts);
+    if (!loaded && count != scripts)
+        script_table_strays(count, scripts);
     fprintf(stderr, "[SCRIPT-TABLE] %u of %u after a %s; %u groups listing %u\n",
             count, size, loaded ? "load" : "unload", groups, scripts);
 }
 
-void recomp_script_table_unlink(uint32_t script)
+/* foundry 0.542: a group's unload takes its scripts out of the table by
+ * their slot, not by the name hash the script reads at the unload
+ * (0x2077D0 looks the hash up and removes the first slot of that name).
+ * Gaza's playtest of 2026-12-13 left 13, then 32, scripts in the table with
+ * no group loaded (one group of 180 unloaded, 167 taken out, a 192-byte
+ * double free beside it): a script whose name hash no longer matches its
+ * slot's key is never found, and stays for ever. Here the slot holding the
+ * script itself is cleared (looked for along its hash's probe, then through
+ * the whole table), the cluster after it put back as the game's remove does
+ * (backward shift), the count taken down; logged when the script's hash no
+ * longer matches its key, and when it isn't in the table at all (the
+ * game's remove would then take out another script of the same name).
+ * Returns 1: done (the game's remove skipped). */
+static void script_table_put(uint32_t va, uint32_t v) { memcpy(guest_ptr(va), &v, 4); }
+static unsigned g_script_rekeyed, g_script_missing;
+int recomp_script_table_remove(uint32_t script)
 {
     static unsigned said;
     if (script < 0x10000u || script >= 0x04000000u)
-        return;
-    const uint32_t hash = guest_u32(script), size = guest_u32(0x371B80u);
-    const uint32_t values = guest_u32(0x371B88u), keys = guest_u32(0x371B8Cu);
-    if (!hash || !size || (size & (size - 1u)) || size > 0x10000u || values < 0x10000u || keys < 0x10000u)
-        return;
-    uint32_t first = 0xFFFFFFFFu, own = 0xFFFFFFFFu, i = hash & (size - 1u);
-    for (uint32_t n = 0; n < size && guest_u32(keys + 4u * i); n++, i = (i + 1u) & (size - 1u)) {
-        if (guest_u32(keys + 4u * i) != hash)
-            continue;
-        if (first == 0xFFFFFFFFu)
-            first = i;
-        if (guest_u32(values + 4u * i) == script) {
-            own = i;
+        return 0;
+    const uint32_t size = guest_u32(0x371B80u), values = guest_u32(0x371B88u), keys = guest_u32(0x371B8Cu);
+    if (!size || (size & (size - 1u)) || size > 0x10000u || values < 0x10000u || keys < 0x10000u)
+        return 0;
+    const uint32_t mask = size - 1u, hash = guest_u32(script);
+    uint32_t slot = 0xFFFFFFFFu, i = hash & mask, n;
+    for (n = 0; n < size && guest_u32(keys + 4u * i); n++, i = (i + 1u) & mask)
+        if (guest_u32(keys + 4u * i) == hash && guest_u32(values + 4u * i) == script) {
+            slot = i;
             break;
         }
+    if (slot == 0xFFFFFFFFu) {
+        for (i = 0; i < size; i++)
+            if (guest_u32(keys + 4u * i) && guest_u32(values + 4u * i) == script) {
+                slot = i;
+                break;
+            }
+        if (slot == 0xFFFFFFFFu) {
+            g_script_missing++;
+            if (said++ < 40u)
+                xbox_preview_log_event("guest-snapshot",
+                    "script %08X (name hash %08X) unloaded: not in the script table (refused when full?); "
+                    "nothing taken out (the game's remove would take another of that name)", script, hash);
+            return 1;
+        }
+        g_script_rekeyed++;
+        if (said++ < 40u)
+            xbox_preview_log_event("guest-snapshot",
+                "script %08X unloaded: its slot's key is %08X but it reads %08X now (freed or written over before "
+                "its group's unload; the game's remove missed it and it stayed in the table); taken out by its slot",
+                script, guest_u32(keys + 4u * slot), hash);
     }
-    if (first == 0xFFFFFFFFu || own == 0xFFFFFFFFu || own == first)
+    script_table_put(keys + 4u * slot, 0);
+    script_table_put(values + 4u * slot, 0);
+    script_table_put(0x371B84u, guest_u32(0x371B84u) - 1u);
+    for (i = (slot + 1u) & mask, n = 0; n < size && guest_u32(keys + 4u * i); n++, i = (i + 1u) & mask) {
+        const uint32_t k = guest_u32(keys + 4u * i), v = guest_u32(values + 4u * i);
+        uint32_t j = k & mask;
+        script_table_put(keys + 4u * i, 0);
+        script_table_put(values + 4u * i, 0);
+        while (guest_u32(keys + 4u * j))
+            j = (j + 1u) & mask;
+        script_table_put(keys + 4u * j, k);
+        script_table_put(values + 4u * j, v);
+    }
+    return 1;
+}
+
+/* foundry 0.542: after a group's unload, the table's entries that no loaded
+ * group lists (they stay for ever: a leak), with their keys, up to 24 */
+static void script_table_strays(uint32_t count, uint32_t listed)
+{
+    const uint32_t size = guest_u32(0x371B80u), values = guest_u32(0x371B88u), keys = guest_u32(0x371B8Cu);
+    char buf[24 * 10 + 1];
+    unsigned strays = 0, at = 0;
+    if (!size || size > 0x10000u || values < 0x10000u || keys < 0x10000u)
         return;
-    const uint32_t other = guest_u32(values + 4u * first);
-    memcpy(guest_ptr(values + 4u * first), &script, 4);
-    memcpy(guest_ptr(values + 4u * own), &other, 4);
-    if (said++ < 40u)
+    buf[0] = 0;
+    for (uint32_t i = 0; i < size; i++) {
+        const uint32_t k = guest_u32(keys + 4u * i), v = guest_u32(values + 4u * i);
+        int found = 0;
+        if (!k)
+            continue;
+        for (uint32_t g = guest_u32(0x371B7Cu), ng = 0; !found && g >= 0x10000u && g < 0x04000000u && ng < 256u;
+             g = guest_u32(g + 0xCu), ng++) {
+            const uint32_t m = guest_u32(g + 4u), arr = guest_u32(g + 8u);
+            for (uint32_t j = 0; arr >= 0x10000u && j < m && j < 4096u; j++)
+                if (guest_u32(arr + 4u * j) == v) { found = 1; break; }
+        }
+        if (found)
+            continue;
+        if (strays++ < 24u)
+            at += (unsigned)snprintf(buf + at, sizeof(buf) - at, " %08X", k);
+    }
+    if (strays)
         xbox_preview_log_event("guest-snapshot",
-            "script %08X unloaded: its group's entry was the second of its name (slot %u, the first %u); "
-            "the first, %08X, kept", hash, own, first, other);
+            "script table: %u of %u entries no loaded group lists (they stay: a leak); keys%s%s "
+            "(so far %u unloads missed by name, %u not in the table)",
+            strays, count, buf, strays > 24u ? " ..." : "", g_script_rekeyed, g_script_missing);
+    (void)listed;
 }
 
 /* 0.377: joints hidden after the game composes them. A vehicle's pose
