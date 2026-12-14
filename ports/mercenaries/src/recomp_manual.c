@@ -21620,9 +21620,72 @@ void recomp_name_table_full(uint32_t object, uint32_t name, uint32_t count)
     if (shown >= 8u)
         return;
     shown++;
-    xbox_preview_log_event("guest-snapshot", "named-object table full (%u of 2047): object %08X (name hash %08X) left out; make scenery and crowds unnamed",
+    xbox_preview_log_event("guest-snapshot", "named-object table full (%u of 8191): object %08X (name hash %08X) left out; make scenery and crowds unnamed",
                            count, object, name);
-    fprintf(stderr, "[NAME-TABLE] full (%u of 2047): an object left out of the named-object table\n", count);
+    fprintf(stderr, "[NAME-TABLE] full (%u of 8191): an object left out of the named-object table\n", count);
+}
+
+/* foundry 0.556: the named-object table in 8192 slots (retail 2048 in .bss at
+ * 0x63DD70/0x63FD70), allocated in the lower bank on first use (the table
+ * Find, 0x1F2A20, takes only tables there). The count stays at 0x63DD68 and
+ * the not-found value at 0x63DD6C. */
+#define NAME_SLOTS 0x2000u
+static uint32_t g_name_keys, g_name_values;
+
+static void name_table_make(void)
+{
+    if (g_name_keys)
+        return;
+    const uint32_t p = xbox_HeapAlloc(NAME_SLOTS * 8u, 64u);
+    if (!p) {
+        fprintf(stderr, "[NAME-TABLE] cannot allocate %u named-object slots\n", NAME_SLOTS);
+        fflush(stderr);
+        exit(87);
+    }
+    memset(guest_ptr(p), 0, NAME_SLOTS * 8u);
+    g_name_values = p;
+    g_name_keys = p + NAME_SLOTS * 4u;
+    xbox_preview_log_event("guest-snapshot", "names: table %u (retail 2048), keys %08X values %08X", NAME_SLOTS, g_name_keys, g_name_values);
+    fprintf(stderr, "[NAME-TABLE] names: table %u (retail 2048)\n", NAME_SLOTS);
+}
+
+uint32_t recomp_name_keys(void)
+{
+    name_table_make();
+    return g_name_keys;
+}
+
+uint32_t recomp_name_values(void)
+{
+    name_table_make();
+    return g_name_values;
+}
+
+/* 0x35ED0's removal (linear probing: the run after the slot re-placed) on
+ * the 8192-slot table. */
+void recomp_name_remove(uint32_t key)
+{
+    const uint32_t mask = NAME_SLOTS - 1u;
+    uint32_t *keys, *values, *count, i, j;
+    if (!key)
+        return;
+    name_table_make();
+    keys = (uint32_t *)guest_ptr(g_name_keys);
+    values = (uint32_t *)guest_ptr(g_name_values);
+    count = (uint32_t *)guest_ptr(0x63DD68u);
+    for (i = key & mask; keys[i] && keys[i] != key; i = (i + 1u) & mask) {}
+    if (!keys[i])
+        return;
+    keys[i] = 0;
+    (*count)--;
+    for (j = (i + 1u) & mask; keys[j]; j = (j + 1u) & mask) {
+        const uint32_t k = keys[j], v = values[j];
+        uint32_t t;
+        keys[j] = 0;
+        for (t = k & mask; keys[t]; t = (t + 1u) & mask) {}
+        keys[t] = k;
+        values[t] = v;
+    }
 }
 
 /* foundry 0.469: a speaker's portrait beside a voiced subtitle. The HUD's

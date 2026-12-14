@@ -15516,5 +15516,54 @@ PATCHES += (
 )
 
 
+# Foundry 0.556: the named-object table (count 0x63DD68, not-found value
+# 0x63DD6C, values 0x63DD70, keys 0x63FD70: 2048 slots in .bss, mask 0x7FF)
+# moved to 8192 slots the port allocates in the lower bank (Find, 0x1F2A20,
+# accepts only tables there): its find (0x1EC118, 0x1EC191, 0x1EC270), add
+# (0x1EC143, kept a slot free since 0.467), remove (0x35ED0 on the table,
+# called only at 0x1EC1BB for it: done by recomp_name_remove with the new
+# mask) and clears (0x1ED1BE on a level's reset, 0x252860 at start). Gaza's
+# map had 1,925 of 2,047.
+PATCHES += (
+    GeneratedPatch("Named-object find at 001EC118 in 8192",
+        "loc_001EC118: ;\n    PUSH32(esp, 0x7FF);\n    PUSH32(esp, 0x63FD70);\n",
+        "loc_001EC118: ;\n    PUSH32(esp, 0x1FFF);\n    { uint32_t recomp_name_keys(void); PUSH32(esp, recomp_name_keys()); }   /* foundry 0.556: 8192 names */\n"),
+    GeneratedPatch("Named-object find's value at 001EC136",
+        "loc_001EC136: ;\n    eax = eax * 4 + 0x63DD70;\n",
+        "loc_001EC136: ;\n    { uint32_t recomp_name_values(void); eax = eax * 4 + recomp_name_values(); }\n"),
+    GeneratedPatch("Named-object add at 001EC143 in 8192",
+        "    if (MEM32(0x63DD68) >= 0x7FFu) {   /* foundry 0.467: the named-object table keeps a slot empty (its find and add probe to one) */\n"
+        "        void recomp_name_table_full(uint32_t, uint32_t, uint32_t); recomp_name_table_full(edi, esi, MEM32(0x63DD68));\n"
+        "        goto loc_001EC16B;\n    }\n    PUSH32(esp, 0x7FF);\n    PUSH32(esp, 0x63FD70);\n    PUSH32(esp, esi);\n    PUSH32(esp, 0); sub_001F2A60(); /* call 0x001F2A60 */\n",
+        "    if (MEM32(0x63DD68) >= 0x1FFFu) {   /* foundry 0.467/0.556: the named-object table keeps a slot empty (its find and add probe to one) */\n"
+        "        void recomp_name_table_full(uint32_t, uint32_t, uint32_t); recomp_name_table_full(edi, esi, MEM32(0x63DD68));\n"
+        "        goto loc_001EC16B;\n    }\n    PUSH32(esp, 0x1FFF);\n    { uint32_t recomp_name_keys(void); PUSH32(esp, recomp_name_keys()); }   /* foundry 0.556: 8192 names */\n    PUSH32(esp, esi);\n    PUSH32(esp, 0); sub_001F2A60(); /* call 0x001F2A60 */\n"),
+    GeneratedPatch("Named-object add's value at 001EC153",
+        "    MEM32(eax * 4 + 0x63DD70) = ecx;\n",
+        "    { uint32_t recomp_name_values(void); MEM32(eax * 4 + recomp_name_values()) = ecx; }\n"),
+    GeneratedPatch("Named-object find at 001EC191 in 8192",
+        "loc_001EC191: ;\n    PUSH32(esp, 0x7FF);\n    PUSH32(esp, 0x63FD70);\n",
+        "loc_001EC191: ;\n    PUSH32(esp, 0x1FFF);\n    { uint32_t recomp_name_keys(void); PUSH32(esp, recomp_name_keys()); }   /* foundry 0.556: 8192 names */\n"),
+    GeneratedPatch("Named-object find's value at 001EC1AF",
+        "loc_001EC1AF: ;\n    eax = eax * 4 + 0x63DD70;\n",
+        "loc_001EC1AF: ;\n    { uint32_t recomp_name_values(void); eax = eax * 4 + recomp_name_values(); }\n"),
+    GeneratedPatch("Named-object remove at 001EC1BB in 8192",
+        "    PUSH32(esp, esi);\n    ecx = 0x63DD68;\n    PUSH32(esp, 0); sub_00035ED0(); /* call 0x00035ED0 */\n",
+        "    { void recomp_name_remove(uint32_t); recomp_name_remove(esi); }   /* foundry 0.556: 0x35ED0's removal, 8192 slots */\n"),
+    GeneratedPatch("Named-object find at 001EC270 in 8192",
+        "loc_001EC270: ;\n    eax = MEM32(esp + 4);\n    PUSH32(esp, 0x7FF);\n    PUSH32(esp, 0x63FD70);\n",
+        "loc_001EC270: ;\n    eax = MEM32(esp + 4);\n    PUSH32(esp, 0x1FFF);\n    { uint32_t recomp_name_keys(void); PUSH32(esp, recomp_name_keys()); }   /* foundry 0.556: 8192 names */\n"),
+    GeneratedPatch("Named-object find's value at 001EC293",
+        "    eax = MEM32(eax * 4 + 0x63DD70);\n",
+        "    { uint32_t recomp_name_values(void); eax = MEM32(eax * 4 + recomp_name_values()); }\n"),
+    GeneratedPatch("Named-object clear on a level's reset at 001ED1BE",
+        "loc_001ED1BE: ;\n    PUSH32(esp, 0x800);\n    PUSH32(esp, 0x63FD70);\n",
+        "loc_001ED1BE: ;\n    PUSH32(esp, 0x2000);\n    { uint32_t recomp_name_keys(void); PUSH32(esp, recomp_name_keys()); }   /* foundry 0.556: 8192 names */\n"),
+    GeneratedPatch("Named-object clear at start at 00252860",
+        "loc_00252860: ;\n    PUSH32(esp, 0x800);\n    PUSH32(esp, 0x63FD70);\n",
+        "loc_00252860: ;\n    PUSH32(esp, 0x2000);\n    { uint32_t recomp_name_keys(void); PUSH32(esp, recomp_name_keys()); }   /* foundry 0.556: 8192 names */\n"),
+)
+
+
 if __name__ == "__main__":
     main()
