@@ -21661,6 +21661,61 @@ uint32_t recomp_name_values(void)
     return g_name_values;
 }
 
+/* foundry 0.557: the traffic manager's routes (retail: 1,024 entries of 40
+ * bytes in the manager at +0x18B58, count +0x18B54) in 4,096 the port
+ * allocates in the lower bank on first use. The old array's first words say
+ * where they went, for Foundry Console: 'FRTE', the address, the capacity
+ * (written again each time the address is asked for). */
+#define TRAFFIC_MANAGER_VA 0x3DC970u
+#define ROUTE_SLOTS 4096u
+static uint32_t g_routes;
+
+uint32_t recomp_routes(uint32_t manager)
+{
+    if (manager != TRAFFIC_MANAGER_VA)
+        return manager + 0x18B58u;
+    if (!g_routes) {
+        const uint32_t p = xbox_HeapAlloc(ROUTE_SLOTS * 40u, 64u);
+        if (!p) {
+            fprintf(stderr, "[ROUTES] cannot allocate %u traffic routes\n", ROUTE_SLOTS);
+            fflush(stderr);
+            exit(88);
+        }
+        memset(guest_ptr(p), 0, ROUTE_SLOTS * 40u);
+        /* any routes already in the retail array (none: the manager's reset
+         * leaves the count at 0 before the first add) */
+        {
+            uint32_t n = guest_u32(manager + 0x18B54u);
+            if (n > 1024u) n = 1024u;
+            memcpy(guest_ptr(p), guest_ptr(manager + 0x18B58u), n * 40u);
+        }
+        g_routes = p;
+        xbox_preview_log_event("guest-snapshot", "routes: traffic table %u (retail 1024) at %08X", ROUTE_SLOTS, p);
+        fprintf(stderr, "[ROUTES] routes: traffic table %u (retail 1024)\n", ROUTE_SLOTS);
+    }
+    {
+        const uint32_t tag[3] = {0x45545246u /* 'FRTE' */, g_routes, ROUTE_SLOTS};
+        memcpy(guest_ptr(manager + 0x18B58u), tag, sizeof(tag));
+    }
+    return g_routes;
+}
+
+/* 0x169DB0's room check: full at 4,096 (retail 1,024), logged once per level
+ * size seen. */
+int recomp_route_full(uint32_t manager, uint32_t count)
+{
+    static uint32_t said;
+    const uint32_t cap = manager == TRAFFIC_MANAGER_VA ? ROUTE_SLOTS : 1024u;
+    if ((int32_t)count < (int32_t)cap)
+        return 0;
+    if (said < 4u) {
+        said++;
+        xbox_preview_log_event("guest-snapshot", "routes: traffic table full (%u of %u): a route left out (its zone's traffic stays empty)", count, cap);
+        fprintf(stderr, "[ROUTES] full (%u of %u): a route left out\n", count, cap);
+    }
+    return 1;
+}
+
 /* 0x35ED0's removal (linear probing: the run after the slot re-placed) on
  * the 8192-slot table. */
 void recomp_name_remove(uint32_t key)

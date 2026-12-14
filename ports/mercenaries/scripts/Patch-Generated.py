@@ -15565,5 +15565,41 @@ PATCHES += (
 )
 
 
+# Foundry 0.557: the traffic manager (0x3DC970) keeps its routes (40 bytes
+# each: the path, its zone, its config ...) in an array in itself, +0x18B58,
+# count +0x18B54, at most 0x400: past 1,024 the add (0x169DB0) drops them and
+# their zones' traffic stays empty (Gaza: 476 walker, 476 car, 18 drone
+# routes and the missions' share it). Moved to 4,096 the port allocates; every
+# place that takes the array's address from the manager takes the new one.
+PATCHES += (
+    GeneratedPatch('Traffic route find at 00168F0E from the 4096-route array',
+        'loc_00168F0E: ;\n    edi = MEM32(esp + 0xC);\n    edx = ecx + 0x18B58;\n',
+        'loc_00168F0E: ;\n    edi = MEM32(esp + 0xC);\n    { uint32_t recomp_routes(uint32_t); edx = recomp_routes(ecx); }   /* foundry 0.557 */\n'),
+    GeneratedPatch('Traffic route found at 00168F2B in the 4096-route array',
+        'loc_00168F2B: ;\n    POP32(esp, edi);\n    eax = eax + eax * 4;\n    POP32(esp, esi);\n    eax = ecx + eax * 8 + 0x18B58;\n',
+        'loc_00168F2B: ;\n    POP32(esp, edi);\n    eax = eax + eax * 4;\n    POP32(esp, esi);\n    { uint32_t recomp_routes(uint32_t); eax = recomp_routes(ecx) + eax * 8; }   /* foundry 0.557 */\n'),
+    GeneratedPatch('Traffic route add at 00169DB0: 4096 routes',
+        'loc_00169DB0: ;\n    PUSH32(esp, esi);\n    esi = MEM32(ecx + 0x18B54);\n    if (CMP_GE(esi, 0x400)) goto loc_00169E0A; /* jge: greater or equal (signed >=) */\n',
+        'loc_00169DB0: ;\n    PUSH32(esp, esi);\n    esi = MEM32(ecx + 0x18B54);\n    { int recomp_route_full(uint32_t, uint32_t); if (recomp_route_full(ecx, esi)) goto loc_00169E0A; }   /* foundry 0.557: 4096 (retail 0x400) */\n'),
+    GeneratedPatch("Traffic route add's entry in the 4096-route array",
+        '    edx = ecx + edx * 8 + 0x18B58;\n',
+        '    { uint32_t recomp_routes(uint32_t); edx = recomp_routes(ecx) + edx * 8; }   /* foundry 0.557 */\n'),
+    GeneratedPatch('Traffic route find at 00169F3F from the 4096-route array',
+        'loc_00169F3F: ;\n    edi = MEM32(esp + 0x10);\n    edx = ecx + 0x18B58;\n',
+        'loc_00169F3F: ;\n    edi = MEM32(esp + 0x10);\n    { uint32_t recomp_routes(uint32_t); edx = recomp_routes(ecx); }   /* foundry 0.557 */\n'),
+    GeneratedPatch('Traffic route found at 00169F67 in the 4096-route array',
+        'loc_00169F67: ;\n    POP32(esp, edi);\n    POP32(esp, esi);\n    eax = eax + eax * 4;\n    eax = ecx + eax * 8 + 0x18B58;\n',
+        'loc_00169F67: ;\n    POP32(esp, edi);\n    POP32(esp, esi);\n    eax = eax + eax * 4;\n    { uint32_t recomp_routes(uint32_t); eax = recomp_routes(ecx) + eax * 8; }   /* foundry 0.557 */\n'),
+    GeneratedPatch('Traffic route walk at 0016AA8B in the 4096-route array',
+        '    eax = esi + eax * 8 + 0x18B5C;\n',
+        '    { uint32_t recomp_routes(uint32_t); eax = recomp_routes(esi) + eax * 8 + 4u; }   /* foundry 0.557 */\n'),
+    GeneratedPatch('Traffic route walk at 0016B899 in the 4096-route array',
+        '    edi = ecx + 0x18B5C;\n',
+        '    { uint32_t recomp_routes(uint32_t); edi = recomp_routes(ecx) + 4u; }   /* foundry 0.557 */\n'),
+    GeneratedPatch('Traffic route walk at 0016BDC9 in the 4096-route array',
+        '    esi = ecx + 0x18B78;\n',
+        '    { uint32_t recomp_routes(uint32_t); esi = recomp_routes(ecx) + 0x20u; }   /* foundry 0.557 */\n'),
+)
+
 if __name__ == "__main__":
     main()
