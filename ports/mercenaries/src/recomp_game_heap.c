@@ -17,8 +17,16 @@
 #define RETAIL_HEAP_SIZE 0x0129599Au
 #define RETAIL_HEAP_TABLE 0x00406298u
 #define RETAIL_HEAP_BLOCKS 0x1B58u
-#define EXPANDED_HEAP_EXTRA (16u * 1024u * 1024u)
-#define EXPANDED_HEAP_BLOCKS 16384u
+/* foundry 0.558: the extra is the mod's game_heap_extra_mb (default 16,
+ * 4 to 40), held to what the lower bank has free when the heap is made, less
+ * LOWER_BANK_RESERVE for what the game allocates after it (sound, streaming
+ * and render buffers); the block descriptors grow with it (1,024 per MiB
+ * over 16). */
+#define LOWER_BANK_RESERVE (6u * 1024u * 1024u)
+static uint32_t g_heap_extra, g_heap_blocks = 16384u;
+#define EXPANDED_HEAP_EXTRA heap_extra()
+#define EXPANDED_HEAP_BLOCKS g_heap_blocks
+static uint32_t heap_extra(void);
 
 static int expanded_heap(void)
 {
@@ -34,6 +42,34 @@ static int expanded_heap(void)
         }
     }
     return expanded;
+}
+
+static uint32_t heap_extra(void)
+{
+    static int decided;
+    if (!decided) {
+        decided = 1;
+        int mb = recomp_mod_game_heap_extra_mb();
+        uint32_t want, room, frontier = xbox_HeapFrontierBytes();
+        if (mb < 4) mb = 4;
+        if (mb > 40) mb = 40;
+        want = (uint32_t)mb * 1024u * 1024u;
+        room = frontier > RETAIL_HEAP_ALLOCATION + LOWER_BANK_RESERVE ?
+               (frontier - RETAIL_HEAP_ALLOCATION - LOWER_BANK_RESERVE) & ~0xFFFFFu : 0u;
+        /* never less than the 16 MiB every release gave (when asked for
+         * that much and it fits at all), never past the room */
+        if (room < 16u * 1024u * 1024u && frontier >= RETAIL_HEAP_ALLOCATION + 16u * 1024u * 1024u)
+            room = 16u * 1024u * 1024u;
+        g_heap_extra = want < room ? want : room;
+        g_heap_blocks = 16384u + (g_heap_extra > 16u * 1024u * 1024u ?
+                                  (g_heap_extra - 16u * 1024u * 1024u) / 1024u : 0u);
+        fprintf(stderr, "[GAME-HEAP] heap: %u MB (retail %u KB; game_heap_extra_mb=%d asked, %u MB given; "
+                        "%u KB free in the lower bank before it, %u KB kept for after; %u block descriptors)\n",
+                (RETAIL_HEAP_SIZE + g_heap_extra) / (1024u * 1024u), RETAIL_HEAP_SIZE / 1024u, mb,
+                g_heap_extra / (1024u * 1024u), frontier / 1024u, LOWER_BANK_RESERVE / 1024u, g_heap_blocks);
+        fflush(stderr);
+    }
+    return g_heap_extra;
 }
 
 uint32_t recomp_game_heap_allocation(void)
@@ -56,7 +92,10 @@ uint32_t recomp_game_heap_size(void)
 
 uint32_t recomp_game_heap_blocks(void)
 {
-    return expanded_heap() ? EXPANDED_HEAP_BLOCKS : RETAIL_HEAP_BLOCKS;
+    if (!expanded_heap())
+        return RETAIL_HEAP_BLOCKS;
+    (void)heap_extra();
+    return EXPANDED_HEAP_BLOCKS;
 }
 
 uint32_t recomp_game_heap_table(void)

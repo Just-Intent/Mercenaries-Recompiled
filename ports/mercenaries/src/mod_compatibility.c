@@ -7,7 +7,7 @@
 
 #include "mod_gameplay.h"
 
-static int expanded_world_properties, expanded_game_heap;
+static int expanded_world_properties, expanded_game_heap, game_heap_extra_mb = 16;
 static int faction_support, impact_stun_ammo, extra_grenade_slot;
 
 enum { MOD_MAPPING_LIMIT = 512, MOD_SECTION_SIZE = 65536 };
@@ -108,6 +108,9 @@ void recomp_mod_compatibility_init(void)
                     "Mods", "expanded_world_properties", 0, path) == 1;
                 expanded_game_heap = GetPrivateProfileIntA(
                     "Mods", "expanded_game_heap", 0, path) == 1;
+                /* foundry 0.558: how much the expanded heap adds (MiB) */
+                game_heap_extra_mb = (int)GetPrivateProfileIntA(
+                    "Mods", "game_heap_extra_mb", 16, path);
                 faction_support = GetPrivateProfileIntA("Mods", "faction_support", 0, path) == 1;
                 impact_stun_ammo = GetPrivateProfileIntA("Mods", "impact_stun_ammo", 0, path) == 1;
                 extra_grenade_slot = GetPrivateProfileIntA("Mods", "extra_grenade_slot", 0, path) == 1;
@@ -127,6 +130,11 @@ void recomp_mod_compatibility_init(void)
 int recomp_mod_expanded_world_properties(void)
 {
     return expanded_world_properties;
+}
+
+int recomp_mod_game_heap_extra_mb(void)
+{
+    return game_heap_extra_mb;
 }
 
 int recomp_mod_expanded_game_heap(void)
