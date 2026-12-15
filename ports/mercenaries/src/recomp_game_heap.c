@@ -13,6 +13,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+void recomp_foundry_note(const char *category, const char *format, ...);
+
 #define RETAIL_HEAP_ALLOCATION 0x0129999Au
 #define RETAIL_HEAP_SIZE 0x0129599Au
 #define RETAIL_HEAP_TABLE 0x00406298u
@@ -37,7 +39,7 @@ static int expanded_heap(void)
             if (xbox_GetExtendedGraphicsPool())
                 expanded = 1;
             else
-                fprintf(stderr, "[GAME-HEAP] expanded_game_heap needs "
+                recomp_foundry_note("foundry-limits", "[GAME-HEAP] expanded_game_heap needs "
                                 "extended_graphics_memory=1; using the retail size\n");
         }
     }
@@ -63,7 +65,7 @@ static uint32_t heap_extra(void)
         g_heap_extra = want < room ? want : room;
         g_heap_blocks = 16384u + (g_heap_extra > 16u * 1024u * 1024u ?
                                   (g_heap_extra - 16u * 1024u * 1024u) / 1024u : 0u);
-        fprintf(stderr, "[GAME-HEAP] heap: %u MB (retail %u KB; game_heap_extra_mb=%d asked, %u MB given; "
+        recomp_foundry_note("foundry-limits", "[GAME-HEAP] heap: %u MB (retail %u KB; game_heap_extra_mb=%d asked, %u MB given; "
                         "%u KB free in the lower bank before it, %u KB kept for after; %u block descriptors)\n",
                 (RETAIL_HEAP_SIZE + g_heap_extra) / (1024u * 1024u), RETAIL_HEAP_SIZE / 1024u, mb,
                 g_heap_extra / (1024u * 1024u), frontier / 1024u, LOWER_BANK_RESERVE / 1024u, g_heap_blocks);
@@ -77,7 +79,7 @@ uint32_t recomp_game_heap_allocation(void)
     uint32_t size = RETAIL_HEAP_ALLOCATION;
     if (expanded_heap()) {
         size += EXPANDED_HEAP_EXTRA;
-        fprintf(stderr, "[GAME-HEAP] main heap %u bytes (retail %u), "
+        recomp_foundry_note("foundry-limits", "[GAME-HEAP] main heap %u bytes (retail %u), "
                         "%u bytes free in the lower bank before it\n",
                 size, RETAIL_HEAP_ALLOCATION, xbox_HeapFrontierBytes());
         fflush(stderr);
@@ -106,7 +108,7 @@ uint32_t recomp_game_heap_table(void)
     if (!table) {
         table = xbox_HeapAlloc(EXPANDED_HEAP_BLOCKS * 8u, 64u);
         if (!table) {
-            fprintf(stderr, "[GAME-HEAP] cannot allocate %u block descriptors\n",
+            recomp_foundry_note("foundry-limits", "[GAME-HEAP] cannot allocate %u block descriptors\n",
                     EXPANDED_HEAP_BLOCKS);
             fflush(stderr);
             exit(86);
@@ -120,7 +122,7 @@ void recomp_game_heap_check(uint32_t base)
 {
     if (base)
         return;
-    fprintf(stderr, "[GAME-HEAP] cannot allocate the %u-byte main heap%s\n",
+    recomp_foundry_note("foundry-limits", "[GAME-HEAP] cannot allocate the %u-byte main heap%s\n",
             RETAIL_HEAP_ALLOCATION + (expanded_heap() ? EXPANDED_HEAP_EXTRA : 0u),
             expanded_heap() ? "; set expanded_game_heap=0" : "");
     fflush(stderr);

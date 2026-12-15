@@ -1,3 +1,4 @@
+#include <stdarg.h>
 #include "recomp_controls.h"
 #include "plugin_host.h"
 #include "slope_slide.h"
@@ -11106,8 +11107,47 @@ void recomp_music_checkpoint(uint32_t stage, uint32_t state, uint32_t value)
     fflush(stderr);
 }
 
+/* foundry 0.560: a line to stderr and to the preview log (the launcher keeps
+ * the preview log, not stderr); the format's trailing newline is dropped there. */
+void recomp_foundry_note(const char *category, const char *format, ...)
+{
+    char text[512];
+    size_t n;
+    va_list args;
+    va_start(args, format);
+    vsnprintf(text, sizeof(text), format, args);
+    va_end(args);
+    fputs(text, stderr);
+    fflush(stderr);
+    n = strlen(text);
+    while (n && (text[n - 1] == '\n' || text[n - 1] == '\r'))
+        text[--n] = 0;
+    xbox_preview_log_event(category, "%s", text);
+}
+
+/* foundry 0.560: each streamed wave bank the sound init opens (rsm_xbox.ini's
+ * [..StreamingWaveBanks]) and what registering it with XACT returned. */
+void recomp_stream_bank_opened(uint32_t path, uint32_t handle)
+{
+    char name[128];
+    unsigned i;
+    for (i = 0; i + 1 < sizeof(name) && path + i < 0x04000000u && guest_u8(path + i); ++i)
+        name[i] = (char)guest_u8(path + i);
+    name[i] = 0;
+    recomp_foundry_note("sound-banks", "[SOUND-BANKS] streamed bank %s: %s (handle %08X)\n", name,
+                        handle == 0xFFFFFFFFu ? "NOT opened" : "opened", handle);
+}
+
+void recomp_stream_bank_registered(uint32_t result, uint32_t bank)
+{
+    recomp_foundry_note("sound-banks", "[SOUND-BANKS] streamed bank registered with XACT: result %08X%s, bank %08X\n",
+                        result, (int32_t)result < 0 ? " (FAILED)" : "", bank);
+}
+
 void recomp_xact_bank_checkpoint(uint32_t stage, uint32_t manager)
 {
+    recomp_foundry_note("sound-banks", "[SOUND-BANKS] game banks %s: %u wave banks, %u sound banks\n",
+                        stage == 1u ? "loading" : "loaded", guest_u32(manager + 0x741Cu), guest_u32(manager + 0x7420u));
     if (getenv("MERCENARIES_TRACE_XACT_BANKS") == NULL)
         return;
     fprintf(stderr,
@@ -21622,7 +21662,7 @@ void recomp_name_table_full(uint32_t object, uint32_t name, uint32_t count)
     shown++;
     xbox_preview_log_event("guest-snapshot", "named-object table full (%u of 8191): object %08X (name hash %08X) left out; make scenery and crowds unnamed",
                            count, object, name);
-    fprintf(stderr, "[NAME-TABLE] full (%u of 8191): an object left out of the named-object table\n", count);
+    recomp_foundry_note("foundry-limits", "[NAME-TABLE] full (%u of 8191): an object left out of the named-object table\n", count);
 }
 
 /* foundry 0.556: the named-object table in 8192 slots (retail 2048 in .bss at
@@ -21638,7 +21678,7 @@ static void name_table_make(void)
         return;
     const uint32_t p = xbox_HeapAlloc(NAME_SLOTS * 8u, 64u);
     if (!p) {
-        fprintf(stderr, "[NAME-TABLE] cannot allocate %u named-object slots\n", NAME_SLOTS);
+        recomp_foundry_note("foundry-limits", "[NAME-TABLE] cannot allocate %u named-object slots\n", NAME_SLOTS);
         fflush(stderr);
         exit(87);
     }
@@ -21646,7 +21686,7 @@ static void name_table_make(void)
     g_name_values = p;
     g_name_keys = p + NAME_SLOTS * 4u;
     xbox_preview_log_event("guest-snapshot", "names: table %u (retail 2048), keys %08X values %08X", NAME_SLOTS, g_name_keys, g_name_values);
-    fprintf(stderr, "[NAME-TABLE] names: table %u (retail 2048)\n", NAME_SLOTS);
+    recomp_foundry_note("foundry-limits", "[NAME-TABLE] names: table %u (retail 2048)\n", NAME_SLOTS);
 }
 
 uint32_t recomp_name_keys(void)
@@ -21677,7 +21717,7 @@ uint32_t recomp_routes(uint32_t manager)
     if (!g_routes) {
         const uint32_t p = xbox_HeapAlloc(ROUTE_SLOTS * 40u, 64u);
         if (!p) {
-            fprintf(stderr, "[ROUTES] cannot allocate %u traffic routes\n", ROUTE_SLOTS);
+            recomp_foundry_note("foundry-limits", "[ROUTES] cannot allocate %u traffic routes\n", ROUTE_SLOTS);
             fflush(stderr);
             exit(88);
         }
@@ -21691,7 +21731,7 @@ uint32_t recomp_routes(uint32_t manager)
         }
         g_routes = p;
         xbox_preview_log_event("guest-snapshot", "routes: traffic table %u (retail 1024) at %08X", ROUTE_SLOTS, p);
-        fprintf(stderr, "[ROUTES] routes: traffic table %u (retail 1024)\n", ROUTE_SLOTS);
+        recomp_foundry_note("foundry-limits", "[ROUTES] routes: traffic table %u (retail 1024)\n", ROUTE_SLOTS);
     }
     {
         const uint32_t tag[3] = {0x45545246u /* 'FRTE' */, g_routes, ROUTE_SLOTS};
@@ -21711,7 +21751,7 @@ int recomp_route_full(uint32_t manager, uint32_t count)
     if (said < 4u) {
         said++;
         xbox_preview_log_event("guest-snapshot", "routes: traffic table full (%u of %u): a route left out (its zone's traffic stays empty)", count, cap);
-        fprintf(stderr, "[ROUTES] full (%u of %u): a route left out\n", count, cap);
+        recomp_foundry_note("foundry-limits", "[ROUTES] full (%u of %u): a route left out\n", count, cap);
     }
     return 1;
 }

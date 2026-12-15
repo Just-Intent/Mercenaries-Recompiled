@@ -15601,5 +15601,14 @@ PATCHES += (
         '    { uint32_t recomp_routes(uint32_t); esi = recomp_routes(ecx) + 0x20u; }   /* foundry 0.557 */\n'),
 )
 
+PATCHES += (
+    GeneratedPatch('Streamed wave bank open logged at 00225E6B (foundry 0.560)',
+        'loc_00225E6B: ;\n    ebp = eax;\n',
+        'loc_00225E6B: ;\n    { void recomp_stream_bank_opened(uint32_t, uint32_t); recomp_stream_bank_opened(esp + 0x20u, eax); }   /* foundry 0.560 */\n    ebp = eax;\n'),
+    GeneratedPatch('Streamed wave bank registration logged at 00225EAC (foundry 0.560)',
+        'loc_00225EAC: ;\n    eax = MEM32(edi);\n',
+        'loc_00225EAC: ;\n    { void recomp_stream_bank_registered(uint32_t, uint32_t); recomp_stream_bank_registered(eax, MEM32(edi + 0xCu)); }   /* foundry 0.560 */\n    eax = MEM32(edi);\n'),
+)
+
 if __name__ == "__main__":
     main()
