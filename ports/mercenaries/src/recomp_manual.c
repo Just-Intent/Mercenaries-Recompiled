@@ -3,6 +3,7 @@
 #include "plugin_host.h"
 #include "slope_slide.h"
 #include "preview_log.h"
+void xbox_HeapReport(const char *when);
 #include "dev_menu.h"
 /* Manual guest-function overrides and indirect-call diagnostics.
  *
@@ -11146,8 +11147,11 @@ void recomp_stream_bank_registered(uint32_t result, uint32_t bank)
 
 void recomp_xact_bank_checkpoint(uint32_t stage, uint32_t manager)
 {
+    static unsigned reports;
     recomp_foundry_note("sound-banks", "[SOUND-BANKS] game banks %s: %u wave banks, %u sound banks\n",
                         stage == 1u ? "loading" : "loaded", guest_u32(manager + 0x741Cu), guest_u32(manager + 0x7420u));
+    if (stage == 2u && reports++ < 3u)
+        xbox_HeapReport("game sound banks loaded");     /* foundry 0.560 */
     if (getenv("MERCENARIES_TRACE_XACT_BANKS") == NULL)
         return;
     fprintf(stderr,

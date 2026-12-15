@@ -14,6 +14,7 @@
 
 #include "xbox_memory_layout.h"
 #include "kernel.h"
+#include "preview_log.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -785,6 +786,8 @@ static uint32_t g_heap_page_next = XBOX_HEAP_BASE + XBOX_HEAP_SIZE;
 static int g_heap_alloc_count = 0;
 static int g_heap_free_count = 0;
 static uint32_t g_heap_oom_count = 0u;
+/* foundry 0.560: the least the lower bank's unused middle has been (bytes) */
+static uint32_t g_heap_low_water = 0xFFFFFFFFu;
 static xbox_heap_allocation g_heap_allocations[XBOX_HEAP_MAX_ALLOCS];
 
 static void xbox_HeapCaptureOwner(xbox_heap_allocation *allocation)
@@ -1167,6 +1170,17 @@ static uint32_t xbox_HeapAllocClass(
             }
         }
         ++g_heap_oom_count;
+        if (g_heap_oom_count <= 8u) {
+            xbox_preview_log_event("lower-bank",
+                "[LOWER-BANK] OUT OF MEMORY #%u: %u bytes (%s, align %u) refused; free middle %u KB, "
+                "reusable %llu KB in %d blocks, largest %u KB; guest %08X",
+                g_heap_oom_count, size, allocation_class == XBOX_HEAP_CLASS_PAGE_BACKED ?
+                "contiguous" : "pool", alignment, xbox_HeapFrontierBytes() / 1024u,
+                (unsigned long long)(reusable_bytes / 1024u), reusable_blocks, largest_reusable / 1024u,
+                g_recomp_current_func);
+            if (g_heap_oom_count == 1u)
+                xbox_HeapReport("first out of memory");
+        }
         if (xbox_HeapTraceEnabled() || g_heap_oom_count <= 8u ||
             (g_heap_oom_count & (g_heap_oom_count - 1u)) == 0u) {
             const uint32_t recent_end = g_recomp_recent_game_func_idx;
@@ -1211,6 +1225,8 @@ static uint32_t xbox_HeapAllocClass(
         g_heap_next = result + size;
     }
     memset((void *)((uintptr_t)result + g_memory_offset), 0, size);
+    if (g_heap_page_next - g_heap_next < g_heap_low_water)
+        g_heap_low_water = g_heap_page_next > g_heap_next ? g_heap_page_next - g_heap_next : 0u;
 
     (void)xbox_HeapAppendAllocation(
         result, requested_size, size, 1u, allocation_class);
@@ -1227,6 +1243,52 @@ static uint32_t xbox_HeapAllocClass(
     }
 
     return result;
+}
+
+/* foundry 0.560: the lower 64 MiB in the preview log: its free middle, the
+ * least it has been, what pool and contiguous allocations hold, and the
+ * biggest live ones with the guest function that made them. */
+void xbox_HeapReport(const char *when)
+{
+    const xbox_heap_allocation *top[16] = {0};
+    uint64_t pool = 0u, contiguous = 0u, free_bytes = 0u;
+    int top_count = 0, i, tracked = g_heap_alloc_count;
+    if (tracked > XBOX_HEAP_MAX_ALLOCS)
+        tracked = XBOX_HEAP_MAX_ALLOCS;
+    for (i = 0; i < tracked; ++i) {
+        const xbox_heap_allocation *a = &g_heap_allocations[i];
+        int pos;
+        if (!a->in_use) {
+            free_bytes += a->allocation_size;
+            continue;
+        }
+        if (a->allocation_class == XBOX_HEAP_CLASS_PAGE_BACKED)
+            contiguous += a->allocation_size;
+        else
+            pool += a->allocation_size;
+        if (top_count < 16)
+            pos = top_count++;
+        else if (a->allocation_size > top[15]->allocation_size)
+            pos = 15;
+        else
+            continue;
+        while (pos > 0 && top[pos - 1]->allocation_size < a->allocation_size) {
+            top[pos] = top[pos - 1];
+            --pos;
+        }
+        top[pos] = a;
+    }
+    xbox_preview_log_event("lower-bank",
+        "[LOWER-BANK] %s: free middle %u KB (least %u KB), freed blocks %llu KB; pool %llu KB, contiguous %llu KB; "
+        "%d allocations", when, xbox_HeapFrontierBytes() / 1024u,
+        g_heap_low_water == 0xFFFFFFFFu ? xbox_HeapFrontierBytes() / 1024u : g_heap_low_water / 1024u,
+        (unsigned long long)(free_bytes / 1024u), (unsigned long long)(pool / 1024u),
+        (unsigned long long)(contiguous / 1024u), tracked);
+    for (i = 0; i < top_count; ++i)
+        xbox_preview_log_event("lower-bank", "[LOWER-BANK] %s: #%d %08X %u KB %s, made by %08X",
+            when, i, top[i]->xbox_va, top[i]->allocation_size / 1024u,
+            top[i]->allocation_class == XBOX_HEAP_CLASS_PAGE_BACKED ? "contiguous" : "pool",
+            top[i]->owner_ring[0]);
 }
 
 uint32_t xbox_HeapFrontierBytes(void)

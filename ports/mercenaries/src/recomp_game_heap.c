@@ -24,7 +24,9 @@ void recomp_foundry_note(const char *category, const char *format, ...);
  * LOWER_BANK_RESERVE for what the game allocates after it (sound, streaming
  * and render buffers); the block descriptors grow with it (1,024 per MiB
  * over 16). */
-#define LOWER_BANK_RESERVE (6u * 1024u * 1024u)
+/* 0.560: 6 MiB wasn't enough: with game_heap_extra_mb=32 the 0.559 playtest
+ * crashed on the opening screen (16 boots). */
+#define LOWER_BANK_RESERVE (12u * 1024u * 1024u)
 static uint32_t g_heap_extra, g_heap_blocks = 16384u;
 #define EXPANDED_HEAP_EXTRA heap_extra()
 #define EXPANDED_HEAP_BLOCKS g_heap_blocks
@@ -120,8 +122,13 @@ uint32_t recomp_game_heap_table(void)
 /* Called with the main heap's allocation; zero means the lower bank was full. */
 void recomp_game_heap_check(uint32_t base)
 {
-    if (base)
+    if (base) {
+        /* foundry 0.560: the lower bank once the main heap is made */
+        recomp_foundry_note("foundry-limits", "[GAME-HEAP] main heap at %08X, %u KB\n", base,
+                            (RETAIL_HEAP_ALLOCATION + (expanded_heap() ? EXPANDED_HEAP_EXTRA : 0u)) / 1024u);
+        xbox_HeapReport("main heap made");
         return;
+    }
     recomp_foundry_note("foundry-limits", "[GAME-HEAP] cannot allocate the %u-byte main heap%s\n",
             RETAIL_HEAP_ALLOCATION + (expanded_heap() ? EXPANDED_HEAP_EXTRA : 0u),
             expanded_heap() ? "; set expanded_game_heap=0" : "");
