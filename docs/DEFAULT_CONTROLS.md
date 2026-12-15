@@ -14,11 +14,11 @@ Mouse Aim starts enabled for new profiles. Existing Mouse Aim settings are prese
 | Melee / use | Middle mouse button / E |
 | Switch weapon / grenade | Wheel up / down |
 | Crouch / aim or scope | Left Ctrl / Q |
-| Support item up / down | Mouse button 5 / 4 |
+| Support item up / down | T / Y |
 | Flags / shop | Left / right arrow |
 | Pause / PDA | Escape / Tab |
 
-In scope view, wheel up/down zooms and left mouse fires. Q exits scope.
+In scope view, wheel up/down zooms and left mouse fires. Q exits scope. Support item up / down were mouse buttons 5 / 4, which many mice don't have; a saved profile still at that old default moves to T / Y once, as the vehicle keys below do.
 
 ## Vehicles
 
