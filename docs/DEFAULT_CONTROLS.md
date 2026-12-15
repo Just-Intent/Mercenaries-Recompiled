@@ -30,12 +30,12 @@ In scope view, wheel up/down zooms and left mouse fires. Q exits scope.
 | Handbrake | — | Space | — |
 | Horn | Middle mouse | Middle mouse | Middle mouse |
 | Exit / disembark | E | E | E |
-| Player exit | Mouse button 5 | Mouse button 5 | Mouse button 5 |
-| Eject passengers | Mouse button 4 | Mouse button 4 | Mouse button 4 |
+| Player exit | G | F | F |
+| Eject passengers | B | V | V |
 | Change weapon | Wheel up | — | Wheel up |
 | Retract / deploy winch | F / V | — | — |
 
-Helicopter mouse button 5 also retains the original secondary-fire/exit behavior. Pause and PDA use Escape and Tab in vehicles too.
+Helicopter G (player exit) also keeps the original secondary-fire/exit behavior. Player exit and eject passengers were mouse buttons 5 and 4, which many mice don't have; cars and tanks use F and V for nothing else, and helicopters keep F and V for the winch. A saved profile whose vehicle bind is still at the old mouse 4/5 default moves to the new key once (unless another action of that vehicle already uses it); binds set to anything else stay as they are. Pause and PDA use Escape and Tab in vehicles too.
 
 ## Menus and PDA
 

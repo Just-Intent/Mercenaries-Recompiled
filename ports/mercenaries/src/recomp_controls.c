@@ -10,6 +10,7 @@
 #include <math.h>
 
 #define CONTROL_ACTIONS 26
+void recomp_foundry_note(const char *category, const char *format, ...);
 #define MENU_CONTEXT 12
 #define BIND_INHERIT 0xfffeu
 #define WHEEL_UP 0x100u
@@ -184,8 +185,11 @@ static unsigned short default_binding(int device,int context,unsigned action) {
         case 10:return context==0?'R':context==1?'S':keys[action];
         case 11:return 'E';
         case 12:return context==1?VK_RBUTTON:WHEEL_UP;
-        case 13:return VK_XBUTTON1;
-        case 14:return VK_XBUTTON2;
+        /* Eject passengers / player exit: V / F in cars and tanks (unused
+         * there), B / G in helicopters (F / V are the winch). Mouse 4 / 5
+         * were the defaults; many mice have neither. */
+        case 13:return context==0?'B':'V';
+        case 14:return context==0?'G':'F';
         case 15:return context==1?VK_SPACE:VK_LBUTTON;
         }
     }
@@ -617,6 +621,27 @@ void recomp_controls_init(HWND window) {
             save_binding(device,SCOPE_CONTEXT,a);
         }
         write_value("Controls","ScopeBindingsVersion",1);
+    }
+    /* Vehicle eject / player exit moved off mouse 4 / 5 (VehicleExitBindingsVersion 1).
+     * A keyboard bind still at the old default moves to the new one, unless
+     * another action of that vehicle already uses the new key. */
+    if(GetPrivateProfileIntA("Controls","VehicleExitBindingsVersion",0,g_path)<1){
+        for(int context=0;context<=2;++context)for(unsigned a=13;a<=14;++a){
+            unsigned short old=a==13?VK_XBUTTON1:VK_XBUTTON2,now=default_binding(0,context,a);
+            if(g_binds[0][context][a]!=old)continue;
+            int taken=0;
+            for(unsigned o=0;o<CONTROL_ACTIONS;++o)
+                if(o!=a && action_available(context,o) && g_binds[0][context][o]==now)taken=1;
+            if(taken){
+                recomp_foundry_note("controls","[CONTROLS] %s %s kept on mouse %u: %c is bound to another action",
+                        contexts[context],action_name(context,a),a==13?4u:5u,(char)now);
+                continue;
+            }
+            g_binds[0][context][a]=now;
+            save_binding(0,context,a);
+            recomp_foundry_note("controls","[CONTROLS] %s %s: mouse %u -> %c (new default)",contexts[context],action_name(context,a),a==13?4u:5u,(char)now);
+        }
+        write_value("Controls","VehicleExitBindingsVersion",1);
     }
     /* Earlier menu editors persisted unused Action10 as UNBOUND. It is the
      * retail secondary choice (Delete Save), now explicitly bindable. Migrate
