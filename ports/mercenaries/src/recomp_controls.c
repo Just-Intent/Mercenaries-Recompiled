@@ -260,10 +260,29 @@ static int menu_active(void) { return g_pause_navigation || g_shell_menu || g_mo
  * +8 says hidden). */
 #define RECOMP_MAP_HUD_HIDE   0x87BF06u
 #define RECOMP_MAP_HUD_SKIPS  0x87BF30u
+/* 0.575: a HUD brush drawn while the map hide is on: the count (0x87BF34),
+ * its canvas (0x87BF38) and why (0x87BF3C: 1 a menu, the pause screen or a
+ * message window up; 2 not in game; 3 a canvas among the HUD's statics outside
+ * the F10 set), for the plugin's log */
+#define RECOMP_MAP_HUD_DREW   0x87BF34u
+#define RECOMP_MAP_HUD_CANVAS 0x87BF38u
+#define RECOMP_MAP_HUD_WHY    0x87BF3Cu
+static int hud_f10_canvas(uint32_t canvas) {
+    switch(canvas){
+    case 0x363F30u:case 0x363F80u:case 0x363FD0u:case 0x364028u:case 0x364080u:case 0x3640D0u:
+    case 0x364120u:case 0x364170u:case 0x3641C8u:case 0x364218u:case 0x364268u:case 0x3642B8u:
+    case 0x364360u:return 1;
+    default:return 0;
+    }
+}
+static void map_hud_drew(uint32_t canvas,uint32_t why) {
+    MEM32(RECOMP_MAP_HUD_DREW)=MEM32(RECOMP_MAP_HUD_DREW)+1u;
+    MEM32(RECOMP_MAP_HUD_CANVAS)=canvas;
+    MEM32(RECOMP_MAP_HUD_WHY)=why;
+}
 int recomp_controls_hide_hud_brush(uint32_t brush,uint32_t canvas) {
     int f10=InterlockedCompareExchange(&g_hud_hidden,0,0)!=0;
     int map=!f10 && MEM8(RECOMP_MAP_HUD_HIDE)!=0;
-    if((!f10 && !map) || !g_gameplay || menu_active())return 0;
     if(brush==0x35CFB8u)return 0; /* RsHudScreenTransitions in instrument canvas. */
     if(map){
         switch(canvas){
@@ -273,7 +292,21 @@ int recomp_controls_hide_hud_brush(uint32_t brush,uint32_t canvas) {
             return 0;
         default:break;
         }
+        /* 0.575: not g_gameplay, which needs the player's control: an HQ
+         * chair's sit and stand (Player_DisableControl for the animation) let
+         * the HUD draw for those seconds. Only menus, the pause screen and
+         * message windows (the contract's yes/no) draw it. */
+        int f10c=hud_f10_canvas(canvas);
+        if(!g_in_game){if(f10c)map_hud_drew(canvas,2u);return 0;}
+        if(menu_active()){if(f10c)map_hud_drew(canvas,1u);return 0;}
+        if(!f10c){
+            if(canvas>=0x363200u && canvas<0x3643C0u)map_hud_drew(canvas,3u);
+            return 0;
+        }
+        MEM32(RECOMP_MAP_HUD_SKIPS)=MEM32(RECOMP_MAP_HUD_SKIPS)+1u;
+        return 1;
     }
+    if(!f10 || !g_gameplay || menu_active())return 0;
     switch(canvas){
     case 0x363F30u: /* 3D reticle */
     case 0x363F80u: /* reticle */
@@ -288,7 +321,6 @@ int recomp_controls_hide_hud_brush(uint32_t brush,uint32_t canvas) {
     case 0x364268u: /* subtitles */
     case 0x3642B8u: /* briefing radar */
     case 0x364360u: /* faction scope */
-        if(map)MEM32(RECOMP_MAP_HUD_SKIPS)=MEM32(RECOMP_MAP_HUD_SKIPS)+1u;
         return 1;
     default:return 0;
     }
