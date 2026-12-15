@@ -250,9 +250,30 @@ static int mission_yes_no_active(void) {
 static int menu_active(void) { return g_pause_navigation || g_shell_menu || g_modal || (g_result_screen && !g_result_slowdown) || g_menu || g_waiting_controller; }
 /* Render-only visibility: never deactivate retail canvases or their updates.
  * Keep menus, support selection, PDA and screen-transition brushes available. */
+/* Foundry Console's map HUD hide (HQ rooms, Foundry_HudHide): while the guest
+ * byte at 0x87BF06 is set the same canvases are skipped as for F10, except the
+ * subtitles, the messages and the action buttons (the room's use prompts),
+ * and each brush skipped is counted at 0x87BF30 for the plugin's log. The
+ * release game's Ui_EnableHud is a stub and its widgets' own hide flags and
+ * the cinematic signal didn't keep the HUD away; this is the draw itself
+ * (sub_0020B810, each canvas's brush loop, skipping as for a brush whose own
+ * +8 says hidden). */
+#define RECOMP_MAP_HUD_HIDE   0x87BF06u
+#define RECOMP_MAP_HUD_SKIPS  0x87BF30u
 int recomp_controls_hide_hud_brush(uint32_t brush,uint32_t canvas) {
-    if(!InterlockedCompareExchange(&g_hud_hidden,0,0) || !g_gameplay || menu_active())return 0;
+    int f10=InterlockedCompareExchange(&g_hud_hidden,0,0)!=0;
+    int map=!f10 && MEM8(RECOMP_MAP_HUD_HIDE)!=0;
+    if((!f10 && !map) || !g_gameplay || menu_active())return 0;
     if(brush==0x35CFB8u)return 0; /* RsHudScreenTransitions in instrument canvas. */
+    if(map){
+        switch(canvas){
+        case 0x3640D0u: /* action buttons: the room's use prompts */
+        case 0x364218u: /* messages */
+        case 0x364268u: /* subtitles: the leaders' voiced lines */
+            return 0;
+        default:break;
+        }
+    }
     switch(canvas){
     case 0x363F30u: /* 3D reticle */
     case 0x363F80u: /* reticle */
@@ -267,6 +288,7 @@ int recomp_controls_hide_hud_brush(uint32_t brush,uint32_t canvas) {
     case 0x364268u: /* subtitles */
     case 0x3642B8u: /* briefing radar */
     case 0x364360u: /* faction scope */
+        if(map)MEM32(RECOMP_MAP_HUD_SKIPS)=MEM32(RECOMP_MAP_HUD_SKIPS)+1u;
         return 1;
     default:return 0;
     }
