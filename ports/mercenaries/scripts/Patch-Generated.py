@@ -15610,5 +15610,60 @@ PATCHES += (
         'loc_00225EAC: ;\n    { void recomp_stream_bank_registered(uint32_t, uint32_t); recomp_stream_bank_registered(eax, MEM32(edi + 0xCu)); }   /* foundry 0.560 */\n    eax = MEM32(edi);\n'),
 )
 
+# Foundry 0.604: who really did it (src/blame_guest.h). The functions that make
+# ammo hit or go off, and those that blow up a vehicle, a barrel or a building,
+# run with that thing as the current source; its body is renamed _blamed and a
+# wrapper keeps its name, as every caller and the dispatch table use it.
+def _blame_wrapper(address: str, enter: str, leave: str, declare: str) -> GeneratedPatch:
+    name = f"sub_{address}"
+    return GeneratedPatch(
+        f"Blame source around {address} (foundry 0.604)",
+        f"void {name}(void)\n{{\n",
+        f"void {name}_blamed(void);\n{declare}\n"
+        f"void {name}(void) {{ {enter} {name}_blamed(); {leave} }}   /* foundry 0.604 */\n"
+        f"void {name}_blamed(void)\n{{\n")
+
+
+_BLAME_DECLARE = "void recomp_blame_enter(uint32_t, uint32_t, uint32_t); void recomp_blame_leave(void);"
+PATCHES += tuple(
+    _blame_wrapper(address, f"recomp_blame_enter(g_ecx, 0x{address}u, 0u);", "recomp_blame_leave();", _BLAME_DECLARE)
+    # projectile, cluster, placed charge, marker's end, marker's aircraft
+    for address in ("000219E0", "00021880", "00017A20", "00017710", "0001CF90")
+) + tuple(
+    _blame_wrapper(address, f"recomp_blame_enter(g_ecx, 0x{address}u, 1u);", "recomp_blame_leave();", _BLAME_DECLARE)
+    for address in ("00024B80", "00036670", "00042850", "00047A60", "00049100", "0004A770", "0005E0C0")
+) + tuple(
+    # a destruction state's method: the actor is its argument
+    _blame_wrapper(address, f"recomp_blame_enter(MEM32(g_esp + 4u), 0x{address}u, 1u);", "recomp_blame_leave();",
+                   _BLAME_DECLARE)
+    for address in ("000243C0", "00042AC0")
+) + (
+    _blame_wrapper("000B6460", "recomp_blame_blast(MEMF(g_esp + 4u), MEMF(g_esp + 0xCu));", "recomp_blame_blast_end();",
+                   "void recomp_blame_blast(float, float); void recomp_blame_blast_end(void);"),
+    GeneratedPatch("Blame: a weapon's ammo fired at 00034E0B (foundry 0.604)",
+        'loc_00034E0B: ;\n    if (TEST_Z(LO8(eax), LO8(eax))) goto loc_00034F67;',
+        'loc_00034E0B: ;\n    { void recomp_blame_fired(uint32_t, uint32_t, uint32_t); recomp_blame_fired(esi, ebx, LO8(eax)); }   /* foundry 0.604 */\n    if (TEST_Z(LO8(eax), LO8(eax))) goto loc_00034F67;'),
+    GeneratedPatch('Blame: anything spawned at 001746C4 (foundry 0.604)',
+        'loc_001746C4: ;\n    eax = ebx;\n',
+        'loc_001746C4: ;\n    eax = ebx;\n    { void recomp_blame_spawned(uint32_t); recomp_blame_spawned(ebx); }   /* foundry 0.604 */\n'),
+    GeneratedPatch('Blame: the guess that names the player at 000147FF (foundry 0.604)',
+        'loc_000147FF: ;\n    ebp = eax;\n',
+        'loc_000147FF: ;\n    ebp = eax;\n'
+        '    if (ebp) {   /* foundry 0.604: the player (+0xF0), or a vehicle he is in */\n'
+        '    eax = MEM32(ebp);\n    ecx = ebp;\n'
+        '    { uint32_t _icall_esp = g_esp;\n'
+        '    PUSH32(esp, 0); RECOMP_ICALL_SAFE(MEM32(eax + 0xF0), _icall_esp);\n    }\n'
+        '    if (LO8(eax)) { uint32_t recomp_blame_guess(uint32_t, uint32_t, uint32_t); ebp = recomp_blame_guess(edi, esi, ebp);\n'
+        '    if (ebp) {   /* as the guess: only someone with a controller (+0xBC) */\n'
+        '    eax = MEM32(ebp);\n    ecx = ebp;\n'
+        '    { uint32_t _icall_esp = g_esp;\n'
+        '    PUSH32(esp, 0); RECOMP_ICALL_SAFE(MEM32(eax + 0xBC), _icall_esp);\n    }\n'
+        '    if (!eax) ebp = 0;\n    }\n    }\n'
+        '    }\n'),
+    GeneratedPatch('Blame: a death and who is charged at 0001490D (foundry 0.604)',
+        'loc_0001490D: ;\n    SET_LO8(eax, MEM8(esp + 0x50));\n',
+        'loc_0001490D: ;\n    SET_LO8(eax, MEM8(esp + 0x50));\n    if (LO8(eax)) { void recomp_blame_kill(uint32_t, uint32_t, uint32_t); recomp_blame_kill(esi, ebp, MEM32(esp + 0x18)); }   /* foundry 0.604 */\n'),
+)
+
 if __name__ == "__main__":
     main()

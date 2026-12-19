@@ -22921,12 +22921,98 @@ uint32_t recomp_collision_stop(uint32_t site, uint32_t base, uint32_t write, uin
     return kept;
 }
 
+#include "blame_guest.h"
+
+/* foundry 0.604: the calls into blame_guest.h from Patch-Generated.py's hooks,
+ * and their log ("blame"): each explosion kill with who set it off, each shot
+ * or blast the guess put on the player and what became of it. */
+static uint32_t blame_now(void) { return (uint32_t)GetTickCount64(); }
+void recomp_blame_fired(uint32_t ammo, uint32_t shooter, uint32_t player)
+{
+    blame_fired(ammo, shooter, player, blame_now());
+}
+void recomp_blame_spawned(uint32_t obj) { blame_spawned(obj, blame_now()); }
+void recomp_blame_enter(uint32_t obj, uint32_t fn, uint32_t chain)
+{
+    blame_enter(obj, fn, chain, blame_now());
+}
+void recomp_blame_leave(void) { blame_leave(); }
+void recomp_blame_blast(float x, float z) { blame_blast(x, z, blame_now()); }
+void recomp_blame_blast_end(void)
+{
+    if (g_blame_blasts)
+        g_blame_blasts--;
+}
+static const char *blame_source(char *out, size_t size)
+{
+    if (g_blame_kind == BLAME_PLAYER)
+        snprintf(out, size, "the player's (through %08X, by %05X)", g_blame_obj, g_blame_fn);
+    else if (g_blame_kind == BLAME_OTHER)
+        snprintf(out, size, "fired by %08X (template %08X; through %08X, by %05X)", g_blame_actor,
+                 blame_handle(g_blame_actor) == g_blame_ahandle && g_blame_ahandle
+                     ? recomp_actor_template_name(g_blame_actor) : 0u, g_blame_obj, g_blame_fn);
+    else if (g_blame_fn)
+        snprintf(out, size, "nobody known (%08X went off in %05X, never seen fired or hurt)", g_blame_obj, g_blame_fn);
+    else
+        snprintf(out, size, "nobody known (%s)", g_blame_blasts ? "a script's or the level's blast" : "no shot or blast");
+    return out;
+}
+/* 0x147FF: the guess named the player, or a vehicle he's in */
+uint32_t recomp_blame_guess(uint32_t rec, uint32_t victim, uint32_t guess)
+{
+    static const char *const why[8] = {
+        "his", "the one who fired it", "nobody's (the firer's own side)", "nobody's (the firer is gone)",
+        "his (near his own blast or support)", "his (he hurt this one within 15 s)", "his (within 25 m)", "nobody's"};
+    if (!recomp_guard_guest_span(rec, 0x34u) || !recomp_guard_guest_span(victim, 0xF8u) ||
+        !recomp_guard_guest_span(guess, 0xF0u))
+        return guess;
+    const uint32_t out = blame_judge(victim, guess, blame_now());
+    static unsigned refused, kept, refusals;
+    static uint32_t last_victim, last_why = 99u;
+    const int same = victim == last_victim && g_blame_why == last_why;
+    last_victim = victim;
+    last_why = g_blame_why;
+    if (out != guess)
+        refusals++;
+    if (same || (out != guess ? refused >= 1500u : kept >= 500u))
+        return out;
+    if (out != guess)
+        refused++;
+    else
+        kept++;
+    char src[160];
+    const float x = guest_f32(victim + 0xE0u), z = guest_f32(victim + 0xE8u);
+    const float dx = x - guest_f32(guess + 0xE0u), dz = z - guest_f32(guess + 0xE8u);
+    xbox_preview_log_sample("blame", "%s: type %X on %08X (template %08X) at %.0f, %.0f, the player guessed from "
+                            "%.0f m: %s; %s; charged to %08X (%u refused so far)",
+                            out == guess ? "kept on the player" : "guess refused", guest_u32(rec), victim,
+                            recomp_actor_template_name(victim), x, z, sqrtf(dx * dx + dz * dz),
+                            blame_source(src, sizeof(src)), why[g_blame_why], out, refusals);
+    return out;
+}
+/* 0x1490D: a death, with who is charged */
+void recomp_blame_kill(uint32_t victim, uint32_t attacker, uint32_t type)
+{
+    static unsigned said;
+    if (!g_blame_blasts || said >= 1500u || !recomp_guard_guest_span(victim, 0xF0u))
+        return;
+    said++;
+    char src[160];
+    xbox_preview_log_sample("blame", "explosion kill (type %X) of %08X (template %08X) at %.0f, %.0f: %s; charged to "
+                            "%08X%s", type, victim, recomp_actor_template_name(victim), guest_f32(victim + 0xE0u),
+                            guest_f32(victim + 0xE8u), blame_source(src, sizeof(src)), attacker,
+                            !attacker ? " (nobody)" : recomp_guard_guest_span(attacker, 4u) &&
+                            guest_u32(attacker) == 0x2E32B8u ? " (the player)" : "");
+}
+
 static int recomp_ownerless_check(uint32_t rec, uint32_t victim);
 int recomp_ownerless_damage(uint32_t rec, uint32_t victim)
 {
     const int nobody = recomp_ownerless_check(rec, victim);
-    if (!nobody && recomp_guard_guest_span(rec, 0x34u) && recomp_guard_guest_span(victim, 0xF0u))
+    if (!nobody && recomp_guard_guest_span(rec, 0x34u) && recomp_guard_guest_span(victim, 0xF0u)) {
         recomp_player_hit_note(rec, victim);
+        blame_hurt(victim, guest_u32(rec + 0x30u), blame_now());   /* 0.604 */
+    }
     return nobody;
 }
 static int recomp_ownerless_check(uint32_t rec, uint32_t victim)
