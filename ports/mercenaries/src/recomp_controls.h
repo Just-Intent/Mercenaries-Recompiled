@@ -12,6 +12,7 @@ int recomp_controls_freecam_menu_key(unsigned key);
 #define RECOMP_CONTROLS_ROWS 11
 void recomp_controls_init(HWND window);
 int recomp_controls_hide_hud_brush(uint32_t brush,uint32_t canvas);
+void recomp_controls_result_page(int up);
 void recomp_controls_waiting_controller(int waiting);
 void recomp_controls_substate(uint32_t substate);
 int recomp_controls_event_current(uint32_t main,uint32_t sub,uint32_t joystick,uint32_t joysub);

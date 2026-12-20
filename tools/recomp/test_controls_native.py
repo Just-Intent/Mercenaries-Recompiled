@@ -665,6 +665,12 @@ int main(int argc,char**argv){
    state=(XBOX_INPUT_STATE){0};state.Gamepad.sThumbLY=22000;state.Gamepad.bAnalogButtons[6]=255;
    assert(mapper(&state,FALSE));assert(state.Gamepad.sThumbLY==22000 && state.Gamepad.bAnalogButtons[6]==255);
   }
+  /* The page is up and something set another joystick table: still the menu's. */
+  for(unsigned table=1;table<=15;table+=3){
+   reset_input();recomp_controls_result_page(1);recomp_controls_state(0x4249D707,results[r],table,0);recomp_controls_substate(0);
+   test_keys[VK_RETURN]=1;assert(mapper(&state,TRUE));assert(state.Gamepad.bAnalogButtons[0]==255);
+   recomp_controls_result_page(0);
+  }
   reset_input();recomp_controls_state(0x4249D707,results[r],15,0);recomp_controls_substate(0);
   test_keys['Q']=1;assert(mapper(&state,TRUE));assert(state.Gamepad.wButtons==4 && !state.Gamepad.bAnalogButtons[6]);
   test_keys['Q']=0;test_keys[VK_RETURN]=1;mapper(&state,TRUE);assert(state.Gamepad.bAnalogButtons[0]==255);

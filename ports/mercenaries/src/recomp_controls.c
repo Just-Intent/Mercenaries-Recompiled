@@ -27,7 +27,7 @@ static int g_vehicle_gain=200;
 static int g_shared_inputs=1;
 static int g_in_game, g_shell_menu, g_modal, g_support, g_modal_back_y;
 static unsigned char g_satellite_back_active[2];
-static int g_result_screen, g_result_slowdown, g_waiting_controller;
+static int g_result_screen, g_result_slowdown, g_result_page, g_waiting_controller;
 static float g_scope_wheel_zoom;
 static unsigned g_wheel_serial, g_scope_wheel_serial;
 static uint32_t g_polled_main,g_polled_sub,g_polled_joystick,g_polled_joysub;
@@ -747,7 +747,10 @@ void recomp_controls_state(uint32_t main,uint32_t sub,uint32_t joystick,int enab
     g_shell_menu=main==0x59C00449u || main==0x11E1FC01u || main==0xAEF39CCFu;
     g_result_screen=g_in_game && (sub==0x65872ADEu || sub==0xA64B64FCu ||
                                    sub==0xA11AED03u || sub==0xF5A9EFA7u);
-    g_result_slowdown=g_result_screen && joystick!=15u; /* retail Disabled */
+    /* Only the fade is slowed gameplay. Once its page is up the menu bindings own
+     * the input whatever the joystick table says: anything that set another table
+     * then (the player's actor, a script's EnableControl) left Continue unmapped. */
+    g_result_slowdown=g_result_screen && joystick!=15u && !g_result_page; /* retail Disabled */
     if(g_in_game && sub!=0xC2CBD863u && sub!=0x7084D38Du)recomp_freecam_set(0);
     g_gameplay=main==0x4249D707u && (sub==0xC2CBD863u || g_result_slowdown) && enabled && g_context>=0 && joystick!=12;
     g_mapping_active=g_gameplay || (main==0x4249D707u && joystick==12u);
@@ -821,6 +824,7 @@ int recomp_controls_event_current(uint32_t main,uint32_t sub,uint32_t joystick,u
     return (joystick==6u || joystick==7u) && (joysub==0u || joysub==3u) &&
            (g_polled_joysub==0u || g_polled_joysub==3u);
 }
+void recomp_controls_result_page(int up) { g_result_page=up; }
 void recomp_controls_waiting_controller(int waiting) { g_waiting_controller=waiting; }
 int recomp_controls_aim_assist(void) { return g_aim_assist; }
 int recomp_controls_message(HWND hwnd,UINT message,WPARAM wp,LPARAM lp) {

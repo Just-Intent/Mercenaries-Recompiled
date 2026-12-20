@@ -7763,6 +7763,9 @@ uint32_t recomp_xinput_get_state(uint32_t handle, uint32_t state_address)
         }
     }
 
+    /* The result screen's step (0x42AB68 +0x24): 0x1E builds the page, 0x28 waits
+     * for its button, 0x32 ends. Below that the game is still slowing down. */
+    recomp_controls_result_page(guest_u32(0x0042AB8Cu)>=0x1Eu);
     recomp_controls_state(guest_u32(0x00413F6Cu),guest_u32(0x00413F68u),
                           guest_u32(0x00323ACCu),guest_u8(0x0030EBA5u));
     recomp_controls_substate(guest_u32(0x00323AD0u));
