@@ -5060,6 +5060,47 @@ loc_0028E769: ;
 """,
     ),
     GeneratedPatch(
+        "blocking read wait: relief while it waits",
+        """loc_00218E00: ;
+    ecx = edi;
+""",
+        """loc_00218E00: ;
+    /* foundry 0.610: nothing but the frame loop releases finished buffers */
+    recomp_stream_wait_spin(edi, MEM32(esi + 0x14));
+    ecx = edi;
+""",
+    ),
+    GeneratedPatch(
+        "blocking read wait: over",
+        """loc_00218E14: ;
+    POP32(esp, edi);
+""",
+        """loc_00218E14: ;
+    recomp_stream_wait_end();
+    POP32(esp, edi);
+""",
+    ),
+    GeneratedPatch(
+        "level file load start log",
+        """loc_00180B1D: ;
+    ecx = MEM32(esp + 4);
+""",
+        """loc_00180B1D: ;
+    ecx = MEM32(esp + 4);
+    recomp_level_file_begin(ecx);
+""",
+    ),
+    GeneratedPatch(
+        "level file load end log",
+        """loc_00180B4F: ;
+    ecx = MEM32(0x371DD8);
+""",
+        """loc_00180B4F: ;
+    recomp_level_file_end();
+    ecx = MEM32(0x371DD8);
+""",
+    ),
+    GeneratedPatch(
         "RedCounted RequestAsset boolean result",
         """    MEM32(esi + 0x10) = eax;
     (void)0; /* test eax, eax - flags set for next jcc */

@@ -3560,6 +3560,10 @@ float recomp_options_camera_fov(uint32_t camera, float fov)
 #include "cargo_helicopters.h"
 #include "ai_boarding.h"
 #include "stream_admission.h"
+static int g_stream_waiting;
+static uint32_t g_stream_wait_relief;
+static ULONGLONG g_stream_wait_since,g_stream_wait_told,g_level_file_since;
+static char g_level_file[96];
 int recomp_stream_admit_idle(uint32_t manager,uint32_t bytes)
 {
     if(manager<0x10000u||manager>0x4000000u-0x3C8u)return 0;
@@ -3568,7 +3572,57 @@ int recomp_stream_admit_idle(uint32_t manager,uint32_t bytes)
     int admit=recomp_stream_idle_admission(guest_u32(manager+0x3B4),bytes,
                                          guest_u32(manager+0x218),queued);
     if(admit)xbox_preview_log_event("stream-admission","idle budget relief used=%u request=%u",guest_u32(manager+0x3B4),bytes);
+    else if(g_stream_waiting&&recomp_stream_blocking_admission(guest_u32(manager+0x3B4),bytes,
+                                                               guest_u32(manager+0x218),queued)){
+        admit=1;++g_stream_wait_relief;
+        xbox_preview_log_event("stream-admission","BLOCKING relief %u for %s: used=%u request=%u (the game would have stopped here)",
+            g_stream_wait_relief,g_level_file[0]?g_level_file:"a read",guest_u32(manager+0x3B4),bytes);
+    }
     return admit;
+}
+
+/* 0x218DE0's loop, each turn: the read it waits for is at request +0x10..+0x14
+ * (2 KB sectors). Past 2 s, then every 10 s, what it waits for and what's queued. */
+void recomp_stream_wait_spin(uint32_t manager,uint32_t request)
+{
+    const ULONGLONG now=GetTickCount64();
+    if(!g_stream_waiting){g_stream_waiting=1;g_stream_wait_since=now;g_stream_wait_told=0;}
+    if(now-g_stream_wait_since<2000u||(g_stream_wait_told&&now-g_stream_wait_told<10000u))return;
+    g_stream_wait_told=now;
+    if(manager<0x10000u||manager>0x4000000u-0x3C8u)return;
+    char list[400];int at=0;list[0]=0;
+    const unsigned head=guest_u32(manager+4u)&63u;
+    const unsigned count=guest_u8(manager)?64u:((guest_u32(manager+8u)-head)&63u);
+    for(unsigned i=0;i<count&&i<8u;++i){
+        const uint32_t read=guest_u32(manager+0xCu+((head+i)&63u)*4u);
+        if(read<0x10000u||read>0x3FFFF00u)continue;
+        at+=snprintf(list+at,sizeof(list)-at," %u-%u(%u KB, state %u, users %u)",guest_u32(read+0x20u),guest_u32(read+0x24u),
+            (guest_u32(read+0x24u)-guest_u32(read+0x20u)+1u)*2u,guest_u32(read+0x48u),guest_u32(read+0x44u));
+        if(at>(int)sizeof(list)-60)break;
+    }
+    xbox_preview_log_event("level-file","WAITING %.1f s for %s, sectors %u-%u: used=%u buffers=%u active=%08X ready=%u, %u waiting for room:%s",
+        (now-g_stream_wait_since)/1000.0,g_level_file[0]?g_level_file:"a read",
+        guest_u32(request+0x10u),guest_u32(request+0x14u),guest_u32(manager+0x3B4u),guest_u32(manager+0x3B0u),
+        guest_u32(manager+0x218u),(guest_u32(manager+0x114u)-guest_u32(manager+0x110u))&63u,count,list);
+}
+void recomp_stream_wait_end(void){g_stream_waiting=0;}
+
+void recomp_level_file_begin(uint32_t path)
+{
+    unsigned i=0;
+    if(path>=0x10000u&&path<0x3FFFF00u)
+        for(;i+1u<sizeof(g_level_file);++i){const uint8_t c=guest_u8(path+i);if(!c)break;g_level_file[i]=c>=32u&&c<127u?(char)c:'?';}
+    g_level_file[i]=0;
+    g_level_file_since=GetTickCount64();g_stream_wait_relief=0;
+    const uint32_t manager=guest_u32(0x85BF18u);
+    xbox_preview_log_event("level-file","load starts: %s (stream used=%u)",g_level_file,
+        manager>=0x10000u&&manager<0x3FFFC00u?guest_u32(manager+0x3B4u):0u);
+}
+void recomp_level_file_end(void)
+{
+    xbox_preview_log_event("level-file","load ends: %s, %u ms%s",g_level_file,
+        (unsigned)(GetTickCount64()-g_level_file_since),g_stream_wait_relief?", with blocking relief":"");
+    g_level_file[0]=0;
 }
 
 
