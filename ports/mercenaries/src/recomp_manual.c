@@ -21423,6 +21423,80 @@ void recomp_vehicle_body_log(uint32_t owner, uint32_t material, uint32_t shape)
                                vt ? (unsigned)(guest_u32(shape + 4u) & 0xFFFFu) : 0u, owner);
 }
 
+/* foundry 0.614: a helicopter's main rotor as the game hooks it up. 0x4B8A0
+ * (a helicopter's set-up) asks its skeleton instance (actor+0x19D4) for
+ * the joint named "rotor" (0x204640, which binds the spin and returns the
+ * joint's index, -1 when there's none) and spins its pieces about that
+ * joint's local y. The skeleton's joints are 40-byte records at
+ * [[instance+0x2D0]+8]; read here as the rest rotation (x, y, z, w) at +0,
+ * the translation at +0x10 and the parent's index at +0x25 (-1 at the root),
+ * the raw words logged too so the reading can be checked against the
+ * build. Logged once per template (64 at most): where the joint is in
+ * model space and where its spin axis points, for a mod's drone whose
+ * propeller spins about its nose. */
+static void rotor_qmul(const float *a, const float *b, float *o)
+{
+    const float x = a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1];
+    const float y = a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0];
+    const float z = a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3];
+    const float w = a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2];
+    o[0] = x; o[1] = y; o[2] = z; o[3] = w;
+}
+
+static void rotor_qrot(const float *q, const float *v, float *o)
+{
+    const float p[4] = {v[0], v[1], v[2], 0.0f}, c[4] = {-q[0], -q[1], -q[2], q[3]};
+    float t[4], r[4];
+    rotor_qmul(q, p, t);
+    rotor_qmul(t, c, r);
+    o[0] = r[0]; o[1] = r[1]; o[2] = r[2];
+}
+
+void recomp_rotor_log(uint32_t actor, uint32_t skeleton, uint32_t index)
+{
+    static uint32_t seen[64];
+    static unsigned count;
+    const uint32_t name = recomp_actor_template_name(actor);
+    for (unsigned i = 0; i < count; i++) if (seen[i] == name) return;
+    if (count == 64u) return;
+    seen[count++] = name;
+    if ((int32_t)index < 0) {
+        xbox_preview_log_event("rotor", "template %08X (actor %08X): no joint named rotor", name, actor);
+        return;
+    }
+    if (skeleton < 0x10000u || skeleton >= 0x04000000u) return;
+    const uint32_t model = guest_u32(skeleton + 0x2D0u);
+    if (model < 0x10000u || model >= 0x04000000u) return;
+    const uint32_t skel = guest_u32(model + 8u);
+    if (skel < 0x10000u || skel >= 0x04000000u) return;
+    const uint32_t joints = guest_u32(skel);
+    if (joints < 0x10000u || joints >= 0x04000000u) return;
+    float rot[4] = {0, 0, 0, 1}, pos[3] = {0, 0, 0};
+    int j = (int)index;
+    for (unsigned depth = 0; j >= 0 && depth < 32u; depth++) {
+        const uint32_t r = joints + 40u * (uint32_t)j;
+        const float lq[4] = {guest_f32(r), guest_f32(r + 4u), guest_f32(r + 8u), guest_f32(r + 12u)};
+        const float lp[3] = {guest_f32(r + 16u), guest_f32(r + 20u), guest_f32(r + 24u)};
+        float moved[3], q[4];
+        /* this joint's pose taken into its parent's space */
+        rotor_qrot(lq, pos, moved);
+        pos[0] = moved[0] + lp[0]; pos[1] = moved[1] + lp[1]; pos[2] = moved[2] + lp[2];
+        rotor_qmul(lq, rot, q);
+        memcpy(rot, q, sizeof rot);
+        j = (int)(int8_t)(guest_u32(r + 0x24u) >> 8);
+    }
+    const float y[3] = {0.0f, 1.0f, 0.0f};
+    float axis[3];
+    rotor_qrot(rot, y, axis);
+    const uint32_t r = joints + 40u * index;
+    xbox_preview_log_event("rotor", "template %08X: joint rotor (%u) at (%.3f, %.3f, %.3f) in model space, spinning about "
+                           "(%.3f, %.3f, %.3f); its record %08X %08X %08X %08X %08X %08X %08X %08X %08X %08X",
+                           name, index, pos[0], pos[1], pos[2], axis[0], axis[1], axis[2],
+                           guest_u32(r), guest_u32(r + 4u), guest_u32(r + 8u), guest_u32(r + 12u), guest_u32(r + 16u),
+                           guest_u32(r + 20u), guest_u32(r + 24u), guest_u32(r + 28u), guest_u32(r + 32u),
+                           guest_u32(r + 36u));
+}
+
 /* 0.363: a script's entry checked before it's unpacked. 0x11F780 finds a
  * script by name hash in the loaded-script table (count 0x371B80, keys
  * 0x371B8C, entries 0x371B88: +4 the packed text, +8 its unpacked size, +0xC

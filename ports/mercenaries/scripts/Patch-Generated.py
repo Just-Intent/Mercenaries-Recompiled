@@ -15745,5 +15745,16 @@ PATCHES += (
         "    goto loc_00131D4F;\n\nloc_00131D33: ;"),
 )
 
+# foundry 0.614: a helicopter's main rotor joint as its set-up (0x4B8A0) finds
+# it (0x204640 returns its index): where it is and the axis its pieces spin
+# about, once per template, for a mod's drone with a propeller on its nose.
+PATCHES += (
+    GeneratedPatch("Rotor joint log",
+        "loc_0004B922: ;\n    PUSH32(esp, edi);\n    PUSH32(esp, 0x712F96AC);",
+        "loc_0004B922: ;\n"
+        "    { void recomp_rotor_log(uint32_t, uint32_t, uint32_t); recomp_rotor_log(esi, ebx, eax); }\n"
+        "    PUSH32(esp, edi);\n    PUSH32(esp, 0x712F96AC);"),
+)
+
 if __name__ == "__main__":
     main()
