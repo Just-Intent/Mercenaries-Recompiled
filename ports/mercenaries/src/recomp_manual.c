@@ -21380,6 +21380,7 @@ void recomp_widen_broadphase(void)
  * Black Hawk lands on an invisible box where retail's lands; every Gaza
  * vehicle is a new model name. Logged under guest-snapshot: stage 1 the
  * GeometryFile lookup, stage 2 the fallback's. First 300. */
+static uint32_t g_vehicle_geometry;
 void recomp_trace_vehicle_physics(unsigned stage, uint32_t owner, uint32_t hash, uint32_t found)
 {
     static unsigned said, found_said;
@@ -21389,6 +21390,7 @@ void recomp_trace_vehicle_physics(unsigned stage, uint32_t owner, uint32_t hash,
      * extraction's came after the 60) */
     const DWORD now = GetTickCount();
     if (!first) first = now ? now : 1u;
+    if (stage == 1u) g_vehicle_geometry = hash;     /* 0.613: for the body's line */
     if (said >= 3000u) return;   /* 0.408: 3000 (was 400: a long run used them up) */
     if (found && found_said++ >= 60u && now - first < 30000u) return;
     said++;
@@ -21396,6 +21398,29 @@ void recomp_trace_vehicle_physics(unsigned stage, uint32_t owner, uint32_t hash,
                            said, stage == 1 ? "GeometryFile" : "fallback 0xEA5F1FCB", hash, owner,
                            owner >= 0x10000u && owner < 0x04000000u ? guest_u32(owner) : 0u,
                            found ? "found" : "NOT FOUND", found, guest_u32(0x6438A8u));
+}
+
+/* 0.613: a vehicle's body as the game built it, once per model (its
+ * GeometryFile hash, from the line above): its shape's material, and the
+ * shape's object, by what 0x12EBA0 built for its kind: a convex hull
+ * (0x12DB30, vtable 0x2F6CB8; its planes at +0xD4, count +0xD8) or another
+ * (a box shape, a mesh). The big mod's vehicles had box bodies, and a person
+ * on foot bumping one set it rolling; retail's have hulls. */
+void recomp_vehicle_body_log(uint32_t owner, uint32_t material, uint32_t shape)
+{
+    static uint32_t seen[256];
+    static unsigned count;
+    const uint32_t vt = shape >= 0x10000u && shape < 0x04000000u ? guest_u32(shape) : 0u;
+    for (unsigned i = 0; i < count; i++) if (seen[i] == g_vehicle_geometry) return;
+    if (count == 256u) return;
+    seen[count++] = g_vehicle_geometry;
+    if (vt == 0x2F6CB8u)
+        xbox_preview_log_event("vehicle-body", "GeometryFile %08X: body material %u, a convex hull of %u planes (owner %08X)",
+                               g_vehicle_geometry, material, guest_u32(shape + 0xD8u), owner);
+    else
+        xbox_preview_log_event("vehicle-body", "GeometryFile %08X: body material %u, NOT a hull: shape %08X, vtable %08X, "
+                               "size %u (owner %08X)", g_vehicle_geometry, material, shape, vt,
+                               vt ? (unsigned)(guest_u32(shape + 4u) & 0xFFFFu) : 0u, owner);
 }
 
 /* 0.363: a script's entry checked before it's unpacked. 0x11F780 finds a

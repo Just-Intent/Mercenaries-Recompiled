@@ -15733,5 +15733,17 @@ PATCHES += (
         "loc_00113913: ;\n    { void recomp_lua_state_closed(void); recomp_lua_state_closed(); }\n    esp = esp + 4;"),
 )
 
+# foundry 0.613: each vehicle body's built shape (0x1319F0 takes its bit-8
+# shape: the entry's material, and the object 0x12EBA0 built for its kind;
+# a convex hull's (kind 5, 0x12DB30) has vtable 0x2F6CB8 and its plane count
+# at +0xD8), once per model, for the big mod's bumped vehicles.
+PATCHES += (
+    GeneratedPatch("Vehicle body shape log",
+        "    MEMF(edi) = xmm0; /* movss */\n    goto loc_00131D4F;\n\nloc_00131D33: ;",
+        "    MEMF(edi) = xmm0; /* movss */\n"
+        "    { void recomp_vehicle_body_log(uint32_t, uint32_t, uint32_t); recomp_vehicle_body_log(MEM32(ebp + 8), MEM32(esp + 0x80), MEM32(esp + 0x28)); }\n"
+        "    goto loc_00131D4F;\n\nloc_00131D33: ;"),
+)
+
 if __name__ == "__main__":
     main()
