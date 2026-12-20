@@ -761,7 +761,9 @@ ptrdiff_t xbox_GetMemoryOffset(void)
  * Monotonic Xbox-VA arena with tracked block reuse. All returned addresses
  * remain inside the mapped 64 MiB guest RAM region so MEM32() is valid.
  */
-#define XBOX_HEAP_MAX_ALLOCS 16384
+/* foundry 0.612: was 16,384, which a map's and a contract's Lua objects filled
+ * (they have chunks of their own now, title_heap.h). Room for strays. */
+#define XBOX_HEAP_MAX_ALLOCS 131072
 
 enum {
     XBOX_HEAP_CLASS_NORMAL = 0,
@@ -785,6 +787,8 @@ static uint32_t g_heap_next = XBOX_HEAP_BASE;
 static uint32_t g_heap_page_next = XBOX_HEAP_BASE + XBOX_HEAP_SIZE;
 static int g_heap_alloc_count = 0;
 static int g_heap_free_count = 0;
+static int g_heap_record_count = 0;      /* entries in use or free, of the count's */
+static int g_heap_record_peak = 0;
 static uint32_t g_heap_oom_count = 0u;
 /* foundry 0.560: the least the lower bank's unused middle has been (bytes) */
 static uint32_t g_heap_low_water = 0xFFFFFFFFu;
@@ -890,7 +894,7 @@ static xbox_heap_allocation *xbox_HeapAppendAllocation(
         return NULL;
 
     allocation = NULL;
-    for (i = 0; i < g_heap_alloc_count; ++i) {
+    for (i = 0; g_heap_record_count < g_heap_alloc_count && i < g_heap_alloc_count; ++i) {
         if (g_heap_allocations[i].allocation_size == 0u) {
             allocation = &g_heap_allocations[i];
             break;
@@ -899,8 +903,12 @@ static xbox_heap_allocation *xbox_HeapAppendAllocation(
     if (allocation == NULL) {
         if (g_heap_alloc_count >= XBOX_HEAP_MAX_ALLOCS)
             return NULL;
-        allocation = &g_heap_allocations[g_heap_alloc_count++];
+        allocation = &g_heap_allocations[g_heap_alloc_count];
+        ++g_heap_alloc_count;
     }
+    ++g_heap_record_count;
+    if (g_heap_record_count > g_heap_record_peak)
+        g_heap_record_peak = g_heap_record_count;
     allocation->xbox_va = xbox_va;
     allocation->requested_size = requested_size;
     allocation->allocation_size = allocation_size;
@@ -917,15 +925,19 @@ static xbox_heap_allocation *xbox_HeapAppendAllocation(
 
 static int xbox_HeapAvailableRecordSlots(void)
 {
-    int available = XBOX_HEAP_MAX_ALLOCS - g_heap_alloc_count;
-    int i;
-
-    for (i = 0; i < g_heap_alloc_count; ++i) {
-        if (g_heap_allocations[i].allocation_size == 0u)
-            ++available;
-    }
-    return available;
+    return XBOX_HEAP_MAX_ALLOCS - g_heap_record_count;
 }
+
+/* A free block joined to another, or given back to the middle. */
+static void xbox_HeapDropRecord(xbox_heap_allocation *block)
+{
+    block->xbox_va = 0u;
+    block->requested_size = 0u;
+    block->allocation_size = 0u;
+    --g_heap_free_count;
+    --g_heap_record_count;
+}
+
 static void xbox_HeapCoalesceFree(xbox_heap_allocation *block)
 {
     xbox_heap_allocation *left = NULL;
@@ -963,16 +975,14 @@ static void xbox_HeapCoalesceFree(xbox_heap_allocation *block)
         if (block->allocation_class == XBOX_HEAP_CLASS_PAGE_BACKED)
             left->allocation_class = XBOX_HEAP_CLASS_PAGE_BACKED;
         left->allocation_size += block->allocation_size;
-        memset(block, 0, sizeof(*block));
-        --g_heap_free_count;
+        xbox_HeapDropRecord(block);
         block = left;
     }
     if (right != NULL) {
         if (right->allocation_class == XBOX_HEAP_CLASS_PAGE_BACKED)
             block->allocation_class = XBOX_HEAP_CLASS_PAGE_BACKED;
         block->allocation_size += right->allocation_size;
-        memset(right, 0, sizeof(*right));
-        --g_heap_free_count;
+        xbox_HeapDropRecord(right);
     }
 }
 
@@ -990,10 +1000,7 @@ static void xbox_HeapTrimTail(void)
                 allocation->allocation_class == XBOX_HEAP_CLASS_NORMAL &&
                 allocation->xbox_va + allocation->allocation_size == g_heap_next) {
                 g_heap_next = allocation->xbox_va;
-                allocation->xbox_va = 0u;
-                allocation->requested_size = 0u;
-                allocation->allocation_size = 0u;
-                --g_heap_free_count;
+                xbox_HeapDropRecord(allocation);
                 trimmed = 1;
                 break;
             }
@@ -1001,15 +1008,15 @@ static void xbox_HeapTrimTail(void)
                 allocation->allocation_class == XBOX_HEAP_CLASS_PAGE_BACKED &&
                 allocation->xbox_va == g_heap_page_next) {
                 g_heap_page_next += allocation->allocation_size;
-                allocation->xbox_va = 0u;
-                allocation->requested_size = 0u;
-                allocation->allocation_size = 0u;
-                --g_heap_free_count;
+                xbox_HeapDropRecord(allocation);
                 trimmed = 1;
                 break;
             }
         }
     } while (trimmed);
+    /* what's scanned ends at the last entry in use */
+    while (g_heap_alloc_count > 0 && g_heap_allocations[g_heap_alloc_count - 1].allocation_size == 0u)
+        --g_heap_alloc_count;
 }
 
 static void xbox_HeapReset(void)
@@ -1018,6 +1025,8 @@ static void xbox_HeapReset(void)
     g_heap_page_next = XBOX_HEAP_BASE + XBOX_HEAP_SIZE;
     g_heap_alloc_count = 0;
     g_heap_free_count = 0;
+    g_heap_record_count = 0;
+    g_heap_record_peak = 0;
     g_heap_oom_count = 0u;
     memset(g_heap_allocations, 0, sizeof(g_heap_allocations));
 }
@@ -1029,6 +1038,7 @@ static uint32_t xbox_HeapTryReuse(
     int best_index = -1;
     uint32_t best_waste = UINT32_MAX;
     uint32_t best_aligned_va = 0u;
+    const int slots = xbox_HeapAvailableRecordSlots();
     int i;
 
     for (i = 0; g_heap_free_count != 0 &&
@@ -1054,6 +1064,9 @@ static uint32_t xbox_HeapTryReuse(
          * split a materially larger page extent while frontier space remains. */
         if (exact_size_only && allocation->allocation_size - size >= alignment)
             continue;
+        /* no record for what's before the aligned address: not this one */
+        if (slots == 0 && aligned_va != allocation->xbox_va)
+            continue;
         waste = allocation->allocation_size - size;
         if (waste < best_waste) {
             best_index = i;
@@ -1068,12 +1081,16 @@ static uint32_t xbox_HeapTryReuse(
         const uint32_t block_end =
             allocation->xbox_va + allocation->allocation_size;
         const uint32_t prefix_size = best_aligned_va - original_va;
-        const uint32_t suffix_size = block_end - (best_aligned_va + size);
-        const int extra_blocks =
-            (prefix_size != 0u ? 1 : 0) + (suffix_size != 0u ? 1 : 0);
+        uint32_t suffix_size = block_end - (best_aligned_va + size);
         const uint8_t free_class = allocation->allocation_class;
 
-        if (extra_blocks <= xbox_HeapAvailableRecordSlots()) {
+        /* foundry 0.612: no record for the rest: the whole block is given,
+         * not refused. It's whole again when freed. */
+        if (suffix_size != 0u && slots < (prefix_size != 0u ? 2 : 1)) {
+            size += suffix_size;
+            suffix_size = 0u;
+        }
+        {
             allocation->xbox_va = best_aligned_va;
             allocation->requested_size = requested_size;
             allocation->allocation_size = size;
@@ -1104,8 +1121,15 @@ static uint32_t xbox_HeapTryReuse(
     return 0u;
 }
 
+/* The n-th last guest function entered (a ring of 256). */
+static uint32_t xbox_HeapRecentFunc(uint32_t n)
+{
+    const uint32_t end = g_recomp_recent_game_func_idx;
+    return end > n ? g_recomp_recent_game_funcs[(end - 1u - n) & 255u] : 0u;
+}
+
 static uint32_t xbox_HeapAllocClass(
-    uint32_t size, uint32_t alignment, uint8_t allocation_class)
+    uint32_t size, uint32_t alignment, uint8_t allocation_class, int quiet)
 {
     uint32_t result;
     uint32_t requested_size = size;
@@ -1135,11 +1159,13 @@ static uint32_t xbox_HeapAllocClass(
             result = 0u;
         else
             result = (g_heap_page_next - size) & ~(alignment - 1u);
-        if (result < g_heap_next)
-            result = 0u;
+        if (result < g_heap_next ||
+            xbox_HeapAvailableRecordSlots() < (result + size < g_heap_page_next ? 2 : 1))
+            result = 0u;                    /* (0.612: an untracked block could never be freed) */
     } else {
         result = (g_heap_next + alignment - 1u) & ~(alignment - 1u);
-        if (result > g_heap_page_next || size > g_heap_page_next - result)
+        if (result > g_heap_page_next || size > g_heap_page_next - result ||
+            xbox_HeapAvailableRecordSlots() < (result > g_heap_next ? 2 : 1))
             result = 0u;
     }
 
@@ -1150,7 +1176,7 @@ static uint32_t xbox_HeapAllocClass(
          * the segregation policy and increasing fragmentation. */
         result = xbox_HeapTryReuse(
             size, alignment, requested_size, allocation_class, 0, 0);
-        if (result != 0u)
+        if (result != 0u || quiet)
             return result;
 
         uint64_t reusable_bytes = 0;
@@ -1162,7 +1188,7 @@ static uint32_t xbox_HeapAllocClass(
             tracked_count = XBOX_HEAP_MAX_ALLOCS;
         for (i = 0; i < tracked_count; ++i) {
             const xbox_heap_allocation *allocation = &g_heap_allocations[i];
-            if (!allocation->in_use) {
+            if (!allocation->in_use && allocation->allocation_size != 0u) {
                 reusable_bytes += allocation->allocation_size;
                 if (allocation->allocation_size > largest_reusable)
                     largest_reusable = allocation->allocation_size;
@@ -1171,13 +1197,16 @@ static uint32_t xbox_HeapAllocClass(
         }
         ++g_heap_oom_count;
         if (g_heap_oom_count <= 8u) {
-            xbox_preview_log_event("lower-bank",
+            xbox_preview_log_sample("lower-bank",
                 "[LOWER-BANK] OUT OF MEMORY #%u: %u bytes (%s, align %u) refused; free middle %u KB, "
-                "reusable %llu KB in %d blocks, largest %u KB; guest %08X",
+                "reusable %llu KB in %d blocks, largest %u KB; %s; records %d of %d; guest %08X, before it %08X %08X %08X",
                 g_heap_oom_count, size, allocation_class == XBOX_HEAP_CLASS_PAGE_BACKED ?
                 "contiguous" : "pool", alignment, xbox_HeapFrontierBytes() / 1024u,
                 (unsigned long long)(reusable_bytes / 1024u), reusable_blocks, largest_reusable / 1024u,
-                g_recomp_current_func);
+                xbox_HeapAvailableRecordSlots() < 2 ? "NO RECORDS LEFT" :
+                largest_reusable >= size ? "no block big enough once aligned" : "no block big enough",
+                g_heap_record_count, XBOX_HEAP_MAX_ALLOCS,
+                g_recomp_current_func, xbox_HeapRecentFunc(1u), xbox_HeapRecentFunc(2u), xbox_HeapRecentFunc(3u));
             if (g_heap_oom_count == 1u)
                 xbox_HeapReport("first out of memory");
         }
@@ -1280,12 +1309,13 @@ void xbox_HeapReport(const char *when)
     }
     xbox_preview_log_event("lower-bank",
         "[LOWER-BANK] %s: free middle %u KB (least %u KB), freed blocks %llu KB; pool %llu KB, contiguous %llu KB; "
-        "%d allocations", when, xbox_HeapFrontierBytes() / 1024u,
+        "%d records (most %d of %d)", when, xbox_HeapFrontierBytes() / 1024u,
         g_heap_low_water == 0xFFFFFFFFu ? xbox_HeapFrontierBytes() / 1024u : g_heap_low_water / 1024u,
         (unsigned long long)(free_bytes / 1024u), (unsigned long long)(pool / 1024u),
-        (unsigned long long)(contiguous / 1024u), tracked);
+        (unsigned long long)(contiguous / 1024u),
+        g_heap_record_count, g_heap_record_peak, XBOX_HEAP_MAX_ALLOCS);
     for (i = 0; i < top_count; ++i)
-        xbox_preview_log_event("lower-bank", "[LOWER-BANK] %s: #%d %08X %u KB %s, made by %08X",
+        xbox_preview_log_sample("lower-bank", "[LOWER-BANK] %s: #%d %08X %u KB %s, made by %08X",
             when, i, top[i]->xbox_va, top[i]->allocation_size / 1024u,
             top[i]->allocation_class == XBOX_HEAP_CLASS_PAGE_BACKED ? "contiguous" : "pool",
             top[i]->owner_ring[0]);
@@ -1299,7 +1329,22 @@ uint32_t xbox_HeapFrontierBytes(void)
 uint32_t xbox_HeapAlloc(uint32_t size, uint32_t alignment)
 {
     return xbox_HeapAllocClass(
-        size, alignment, XBOX_HEAP_CLASS_NORMAL);
+        size, alignment, XBOX_HEAP_CLASS_NORMAL, 0);
+}
+
+/* The same, saying nothing when there's no room: for a caller with another way. */
+uint32_t xbox_HeapTryAlloc(uint32_t size, uint32_t alignment)
+{
+    return xbox_HeapAllocClass(
+        size, alignment, XBOX_HEAP_CLASS_NORMAL, 1);
+}
+
+/* "480 records (most 512 of 131072), free middle 88 KB, 24 free blocks" */
+void xbox_HeapRecords(char *text, size_t bytes)
+{
+    snprintf(text, bytes, "%d records (most %d of %d), free middle %u KB, %d free blocks",
+             g_heap_record_count, g_heap_record_peak, XBOX_HEAP_MAX_ALLOCS,
+             xbox_HeapFrontierBytes() / 1024u, g_heap_free_count);
 }
 
 uint32_t xbox_HeapAllocPageRounded(uint32_t size, uint32_t alignment)
@@ -1310,7 +1355,7 @@ uint32_t xbox_HeapAllocPageRounded(uint32_t size, uint32_t alignment)
         return 0u;
     allocation_size = (size + 4095u) & ~4095u;
     return xbox_HeapAllocClass(
-        allocation_size, alignment, XBOX_HEAP_CLASS_PAGE_BACKED);
+        allocation_size, alignment, XBOX_HEAP_CLASS_PAGE_BACKED, 0);
 }
 
 static const xbox_heap_allocation *xbox_HeapFindAllocation(uint32_t xbox_va)

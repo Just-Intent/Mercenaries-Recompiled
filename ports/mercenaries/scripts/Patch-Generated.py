@@ -15706,5 +15706,32 @@ PATCHES += tuple(
         'loc_0001490D: ;\n    SET_LO8(eax, MEM8(esp + 0x50));\n    if (LO8(eax)) { void recomp_blame_kill(uint32_t, uint32_t, uint32_t); recomp_blame_kill(esi, ebp, MEM32(esp + 0x18)); }   /* foundry 0.604 */\n'),
 )
 
+# foundry 0.612: a script that ran out of memory while Lua read it is read
+# again after a collection (nothing of it has run by then). At this point esp
+# is the call's four arguments; the reader's {text, size} is at the entry's
+# esp - 8, used up by the first try.
+PATCHES += (
+    GeneratedPatch("Script load out of memory: collect and try again",
+        "loc_001DC54E: ;\n    if (script_patch) {",
+        "loc_001DC54E: ;\n"
+        "    { int recomp_lua_load_again(uint32_t, uint32_t);\n"
+        "      if (eax == 4u && recomp_lua_load_again(esi, eax)) {\n"
+        "        MEM32(script_stack - 8u) = MEM32(script_stack + 8u);\n"
+        "        MEM32(script_stack - 4u) = MEM32(script_stack + 12u);\n"
+        "        MEM32(esp) = esi;\n"
+        "        MEM32(esp + 4u) = 0x1DC460u;\n"
+        "        MEM32(esp + 8u) = script_stack - 8u;\n"
+        "        MEM32(esp + 12u) = MEM32(script_stack + 16u);\n"
+        "        PUSH32(esp, 0); sub_001DD610();\n"
+        "      } }\n"
+        "    if (script_patch) {"),
+    GeneratedPatch("Lua state closing log",
+        "loc_0011390D: ;\n    PUSH32(esp, eax);",
+        "loc_0011390D: ;\n    { void recomp_lua_state_closing(uint32_t); recomp_lua_state_closing(eax); }\n    PUSH32(esp, eax);"),
+    GeneratedPatch("Lua state closed log",
+        "loc_00113913: ;\n    esp = esp + 4;",
+        "loc_00113913: ;\n    { void recomp_lua_state_closed(void); recomp_lua_state_closed(); }\n    esp = esp + 4;"),
+)
+
 if __name__ == "__main__":
     main()

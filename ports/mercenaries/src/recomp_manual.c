@@ -3055,8 +3055,11 @@ void recomp_hq_callback_checkpoint(uint32_t vm, uint32_t text, uint32_t type)
 static void recomp_hq_note_script_error(uint32_t vm);
 /* Record protected-call errors before retail discards the error object. This
  * is read-only and covers failures after the HQ has already relocated us. */
+static void recomp_lua_memory_note(uint32_t vm);
+static uint32_t g_last_script_hash, g_last_script_bytes;
 void recomp_lua_pcall_checkpoint(uint32_t vm, uint32_t status, uint32_t description)
 {
+    if (description == 0u) recomp_lua_memory_note(vm);
     if (!status || vm < 0x10000u || vm > 0x03ffffa0u) return;
     recomp_hq_note_script_error(vm);
     recomp_guard_error(vm);
@@ -3075,8 +3078,18 @@ void recomp_lua_pcall_checkpoint(uint32_t vm, uint32_t status, uint32_t descript
     }
     const char *desc = description >= 0x10000u && description < 0x03ffff80u
         ? (const char *)guest_ptr(description) : (description ? "<invalid>" : "<script load>");
-    xbox_preview_log_event("lua-error", "vm=%08X status=%u caller=%.120s message=%s",
-                           vm, status, desc, message);
+    /* foundry 0.612: which script (its name's hash); and every one that ran
+     * out of memory: the log keeps one a second of a kind, and the first hid
+     * the failure that stopped the function around it */
+    if (status == 4u)
+        xbox_preview_log_sample("lua-error", "vm=%08X status=4 caller=%.120s message=%s; last script %08X, %u bytes",
+                                vm, desc, message, g_last_script_hash, g_last_script_bytes);
+    else if (description == 0u)
+        xbox_preview_log_event("lua-error", "vm=%08X status=%u caller=<script load> message=%s; script %08X, %u bytes",
+                               vm, status, message, g_last_script_hash, g_last_script_bytes);
+    else
+        xbox_preview_log_event("lua-error", "vm=%08X status=%u caller=%.120s message=%s",
+                               vm, status, desc, message);
 }
 /* Fixed globals only, sampled by the existing preview timeline. Never advances
  * scripts or changes the fade/control state while diagnosing a failed entry. */
@@ -3620,6 +3633,10 @@ void recomp_level_file_begin(uint32_t path)
 }
 void recomp_level_file_end(void)
 {
+    if(g_level_file[0]=='\\'&&strncmp(g_level_file,"\\TEMPLATE",9)){     /* foundry 0.612: a level, not a layer */
+        char records[128];xbox_HeapRecords(records,sizeof(records));
+        xbox_preview_log_event("lower-bank","[LOWER-BANK] at %s: %s",g_level_file,records);
+    }
     xbox_preview_log_event("level-file","load ends: %s, %u ms%s",g_level_file,
         (unsigned)(GetTickCount64()-g_level_file_since),g_stream_wait_relief?", with blocking relief":"");
     g_level_file[0]=0;
@@ -15726,264 +15743,7 @@ void recomp_lua_buffer_grow_checkpoint(uint32_t buffer, uint32_t desired,
     fflush(stderr);
 }
 
-/*
- * The retail Xbox CRT heap is initialized over the first 1 MiB allocation at
- * XBOX_HEAP_BASE. Its lifted RtlAllocateHeap implementation is exceptionally
- * dependent on x86 flags and packed heap metadata, and eventually rejects a
- * valid 12-byte allocation during audio startup. Keep the retail heap object
- * and its first page intact, but manage the remainder as deterministic guest
- * address space derived from the shared runtime memory layout.
- */
-#define MERC_HEAP_ARENA_START (XBOX_HEAP_BASE + 0x00001000u)
-#define MERC_HEAP_ARENA_END   (XBOX_HEAP_BASE + 0x00100000u)
-#define MERC_HEAP_INITIAL_BLOCKS 16384u
-/* No more live 16-byte blocks can fit in the guest address space. */
-#define MERC_HEAP_MAX_BLOCKS (0x04000000u / 16u)
-#define MERC_HEAP_ZERO_MEMORY 0x00000008u
-#define MERC_HEAP_REALLOC_IN_PLACE_ONLY 0x00000010u
-
-typedef struct merc_heap_block {
-    uint32_t address;
-    uint32_t requested;
-    uint32_t capacity;
-    uint8_t in_use;
-} merc_heap_block_t;
-
-static merc_heap_block_t g_merc_heap_initial_blocks[MERC_HEAP_INITIAL_BLOCKS];
-static merc_heap_block_t *g_merc_heap_blocks = g_merc_heap_initial_blocks;
-static uint32_t g_merc_heap_block_capacity = MERC_HEAP_INITIAL_BLOCKS;
-static uint32_t g_merc_heap_block_count;
-static uint32_t g_merc_heap_handle;
-static uint8_t g_merc_heap_initialized;
-static uint8_t g_merc_heap_oom_reported;
-static SRWLOCK g_merc_heap_lock = SRWLOCK_INIT;
-
-/* Called under g_merc_heap_lock. The table is host bookkeeping, not guest
- * RAM. A full table must not turn available guest memory into a Lua OOM.
- * Keep the small static table until growth is needed, then double on demand.
- * Callers must reacquire any table pointers after this function succeeds. */
-static int merc_heap_reserve_block(void)
-{
-    uint32_t capacity;
-    merc_heap_block_t *blocks;
-    if (g_merc_heap_block_count < g_merc_heap_block_capacity)
-        return 1;
-    if (g_merc_heap_block_capacity >= MERC_HEAP_MAX_BLOCKS)
-        return 0;
-    capacity = g_merc_heap_block_capacity * 2u;
-    if (capacity > MERC_HEAP_MAX_BLOCKS)
-        capacity = MERC_HEAP_MAX_BLOCKS;
-    blocks = (merc_heap_block_t *)malloc((size_t)capacity * sizeof(*blocks));
-    if (blocks == NULL)
-        return 0;
-    memcpy(blocks, g_merc_heap_blocks,
-           (size_t)g_merc_heap_block_count * sizeof(*blocks));
-    if (g_merc_heap_blocks != g_merc_heap_initial_blocks)
-        free(g_merc_heap_blocks);
-    g_merc_heap_blocks = blocks;
-    g_merc_heap_block_capacity = capacity;
-    return 1;
-}
-
-static uint32_t merc_heap_aligned_size(uint32_t requested)
-{
-    uint32_t size = requested == 0u ? 1u : requested;
-
-    if (size > UINT32_MAX - 15u)
-        return 0u;
-    return (size + 15u) & ~15u;
-}
-
-static void merc_heap_initialize(uint32_t heap)
-{
-    if (g_merc_heap_initialized)
-        return;
-
-    g_merc_heap_blocks[0].address = MERC_HEAP_ARENA_START;
-    g_merc_heap_blocks[0].requested = 0u;
-    g_merc_heap_blocks[0].capacity =
-        MERC_HEAP_ARENA_END - MERC_HEAP_ARENA_START;
-    g_merc_heap_blocks[0].in_use = 0u;
-    g_merc_heap_block_count = 1u;
-    g_merc_heap_handle = heap;
-    g_merc_heap_initialized = 1u;
-
-    fprintf(stderr,
-            "[RECOMP HEAP] retail heap=%08X manual arena=%08X..%08X (%u bytes)\n",
-            heap, MERC_HEAP_ARENA_START, MERC_HEAP_ARENA_END,
-            MERC_HEAP_ARENA_END - MERC_HEAP_ARENA_START);
-}
-
-static void merc_heap_remove_block(uint32_t index)
-{
-    if (index + 1u < g_merc_heap_block_count) {
-        memmove(&g_merc_heap_blocks[index],
-                &g_merc_heap_blocks[index + 1u],
-                (g_merc_heap_block_count - index - 1u) *
-                    sizeof(g_merc_heap_blocks[0]));
-    }
-    --g_merc_heap_block_count;
-}
-
-static void merc_heap_coalesce(uint32_t index)
-{
-    merc_heap_block_t *block;
-
-    if (index >= g_merc_heap_block_count)
-        return;
-
-    if (index != 0u) {
-        merc_heap_block_t *previous = &g_merc_heap_blocks[index - 1u];
-        block = &g_merc_heap_blocks[index];
-        if (!previous->in_use && !block->in_use &&
-            previous->address + previous->capacity == block->address) {
-            previous->capacity += block->capacity;
-            merc_heap_remove_block(index);
-            --index;
-        }
-    }
-
-    if (index + 1u < g_merc_heap_block_count) {
-        block = &g_merc_heap_blocks[index];
-        merc_heap_block_t *next = &g_merc_heap_blocks[index + 1u];
-        if (!block->in_use && !next->in_use &&
-            block->address + block->capacity == next->address) {
-            block->capacity += next->capacity;
-            merc_heap_remove_block(index + 1u);
-        }
-    }
-}
-
-static int32_t merc_heap_find(uint32_t address)
-{
-    uint32_t index;
-
-    for (index = 0u; index < g_merc_heap_block_count; ++index) {
-        if (g_merc_heap_blocks[index].in_use &&
-            g_merc_heap_blocks[index].address == address)
-            return (int32_t)index;
-    }
-    return -1;
-}
-
-static uint32_t merc_heap_allocate_locked(
-    uint32_t heap, uint32_t flags, uint32_t requested)
-{
-    const uint32_t capacity = merc_heap_aligned_size(requested);
-    uint32_t index;
-
-    merc_heap_initialize(heap);
-    if (capacity == 0u)
-        return 0u;
-
-    for (index = 0u; index < g_merc_heap_block_count; ++index) {
-        merc_heap_block_t *block = &g_merc_heap_blocks[index];
-
-        if (block->in_use || block->capacity < capacity)
-            continue;
-
-        if (block->capacity > capacity &&
-            merc_heap_reserve_block()) {
-            block = &g_merc_heap_blocks[index];
-            memmove(&g_merc_heap_blocks[index + 2u],
-                    &g_merc_heap_blocks[index + 1u],
-                    (g_merc_heap_block_count - index - 1u) *
-                        sizeof(g_merc_heap_blocks[0]));
-            g_merc_heap_blocks[index + 1u].address =
-                block->address + capacity;
-            g_merc_heap_blocks[index + 1u].requested = 0u;
-            g_merc_heap_blocks[index + 1u].capacity =
-                block->capacity - capacity;
-            g_merc_heap_blocks[index + 1u].in_use = 0u;
-            ++g_merc_heap_block_count;
-            block = &g_merc_heap_blocks[index];
-            block->capacity = capacity;
-        }
-
-        block->requested = requested;
-        block->in_use = 1u;
-        if ((flags & MERC_HEAP_ZERO_MEMORY) != 0u)
-            memset(guest_ptr(block->address), 0, block->capacity);
-        return block->address;
-    }
-
-    /*
-     * Preserve the ordinary heap's 16-byte alignment when its initial arena
-     * fills. Page-aligning every fallback (including 16/48-byte Lua objects)
-     * strands sub-page holes and can exhaust guest RAM while megabytes remain
-     * free. Contiguous/page allocations use their separate kernel path.
-     * Retain each backing record so free, realloc, and _msize stay coherent.
-     */
-    if (merc_heap_reserve_block()) {
-        const uint32_t address = xbox_HeapAlloc(capacity, 16u);
-
-        if (address != 0u) {
-            merc_heap_block_t *block =
-                &g_merc_heap_blocks[g_merc_heap_block_count++];
-            block->address = address;
-            block->requested = requested;
-            block->capacity = capacity;
-            block->in_use = 1u;
-            return address;
-        }
-    }
-
-    if (!g_merc_heap_oom_reported) {
-        fprintf(stderr,
-                "[RECOMP HEAP] allocation failed for %u bytes "
-                "(heap=%08X, initial heap=%08X, records=%u/%u)\n",
-                requested, heap, g_merc_heap_handle,
-                g_merc_heap_block_count, g_merc_heap_block_capacity);
-        g_merc_heap_oom_reported = 1u;
-    }
-    return 0u;
-}
-
-static uint32_t merc_heap_allocate(
-    uint32_t heap, uint32_t flags, uint32_t requested)
-{
-    uint32_t result;
-
-    AcquireSRWLockExclusive(&g_merc_heap_lock);
-    result = merc_heap_allocate_locked(heap, flags, requested);
-    ReleaseSRWLockExclusive(&g_merc_heap_lock);
-    return result;
-}
-
-static uint32_t merc_heap_free_locked(uint32_t address)
-{
-    const int32_t found = merc_heap_find(address);
-
-    if (address == 0u)
-        return 1u;
-    if (found < 0)
-        return 0u;
-
-    /* Blocks outside the process heap's fixed 1 MiB arena were obtained from
-     * xbox_HeapAlloc.  Remove their private record and return the backing
-     * allocation to the shared 64 MiB Xbox heap; retaining a reusable private
-     * block here would alias any later shared-heap reuse of the same pages. */
-    if (address < MERC_HEAP_ARENA_START || address >= MERC_HEAP_ARENA_END) {
-        xbox_HeapFree(address);
-        merc_heap_remove_block((uint32_t)found);
-        return 1u;
-    }
-
-    g_merc_heap_blocks[found].requested = 0u;
-    g_merc_heap_blocks[found].in_use = 0u;
-    merc_heap_coalesce((uint32_t)found);
-    return 1u;
-}
-
-static uint32_t merc_heap_free(uint32_t address)
-{
-    uint32_t result;
-
-    AcquireSRWLockExclusive(&g_merc_heap_lock);
-    result = merc_heap_free_locked(address);
-    ReleaseSRWLockExclusive(&g_merc_heap_lock);
-    return result;
-}
+#include "title_heap.h"   /* foundry 0.612: RtlAllocateHeap and Lua's objects */
 
 uint32_t recomp_title_heap_allocate(uint32_t size)
 {
@@ -15993,6 +15753,78 @@ uint32_t recomp_title_heap_allocate(uint32_t size)
 void recomp_title_heap_free(uint32_t address)
 {
     (void)merc_heap_free(address);
+}
+
+/* foundry 0.612: Lua's memory in the preview log, and a script that didn't
+ * fit tried again. A state's global record (at +0x10) has its bytes at +0x24
+ * and, at +0x20, the bytes it next collects at: twice what was left after the
+ * last time, so half of it is what the state can't do without. */
+static void recomp_lua_memory_say(const char *what, uint32_t vm)
+{
+    const uint32_t global = vm >= 0x10000u && vm <= 0x03ffffa0u ? guest_u32(vm + 0x10u) : 0u;
+    uint32_t bytes = 0u, next = 0u;
+    char records[128];
+
+    if (global >= 0x10000u && global <= 0x03ffffc0u) {
+        bytes = guest_u32(global + 0x24u);
+        next = guest_u32(global + 0x20u);
+    }
+    xbox_HeapRecords(records, sizeof(records));
+    xbox_preview_log_sample("lua-memory",
+        "%s: state %08X has %u KB (collects at %u KB); title heap %u objects (most %u), %u KB, "
+        "%u KB of it in %u pieces of the lower bank; lower bank %s; last script %08X",
+        what, vm, bytes / 1024u, next / 1024u, g_merc_heap_live, g_merc_heap_live_peak,
+        g_merc_heap_live_bytes / 1024u, g_merc_heap_grown_bytes / 1024u,
+        g_merc_heap_region_count != 0u ? g_merc_heap_region_count - 1u : 0u, records,
+        g_last_script_hash);
+}
+
+/* After each script's load: said for a new state and each 512 KB more. */
+static void recomp_lua_memory_note(uint32_t vm)
+{
+    static uint32_t last_vm, last_bytes;
+    const uint32_t global = vm >= 0x10000u && vm <= 0x03ffffa0u ? guest_u32(vm + 0x10u) : 0u;
+    if (global < 0x10000u || global > 0x03ffffc0u) return;
+    const uint32_t bytes = guest_u32(global + 0x24u);
+    if (vm == last_vm && bytes < last_bytes + 512u * 1024u) return;
+    last_vm = vm;
+    last_bytes = bytes;
+    recomp_lua_memory_say("a script loaded", vm);
+}
+
+void recomp_lua_state_closing(uint32_t vm)
+{
+    if (vm != 0u) recomp_lua_memory_say("a state closes", vm);
+}
+
+void recomp_lua_state_closed(void)
+{
+    recomp_lua_memory_say("a state closed (what's left isn't its)", 0u);
+}
+
+/* lua_load (0x1DD610) gave a status. Out of memory (4) while it read the
+ * script: nothing of it has run, so drop the message, collect and say yes to
+ * one more try. Guest registers are kept. */
+int recomp_lua_load_again(uint32_t vm, uint32_t status)
+{
+    extern void sub_001DC980(void), sub_001DFFD0(void);
+    recomp_saved_guest_cpu_context saved;
+
+    if (status != 4u || vm < 0x10000u || vm > 0x03ffffa0u) return 0;
+    recomp_lua_memory_say("a script didn't fit, collecting to try again", vm);
+    recomp_save_guest_cpu_context(&saved);
+    recomp_guest_push_u32(0xFFFFFFFEu);   /* lua_settop(L, -2) */
+    recomp_guest_push_u32(vm);
+    recomp_guest_push_u32(0u);
+    sub_001DC980();
+    recomp_restore_guest_cpu_context(&saved);
+    recomp_save_guest_cpu_context(&saved);
+    recomp_guest_push_u32(vm);            /* luaC_collectgarbage(L) */
+    recomp_guest_push_u32(0u);
+    sub_001DFFD0();
+    recomp_restore_guest_cpu_context(&saved);
+    recomp_lua_memory_say("collected", vm);
+    return 1;
 }
 /* Prepare the optional mission correction without changing guest registers.
  * The Lua parser consumes this temporary buffer before the script executes. */
@@ -16038,99 +15870,6 @@ uint32_t recomp_prepare_mission_script(uint32_t source, uint32_t length, uint32_
     return buffer;
 }
 
-static uint32_t merc_heap_reallocate(
-    uint32_t heap, uint32_t flags, uint32_t address, uint32_t requested)
-{
-    const uint32_t capacity = merc_heap_aligned_size(requested);
-    uint32_t result = 0u;
-    int32_t found;
-
-    AcquireSRWLockExclusive(&g_merc_heap_lock);
-    merc_heap_initialize(heap);
-
-    if (address == 0u) {
-        result = merc_heap_allocate_locked(heap, flags, requested);
-        goto done;
-    }
-
-    found = merc_heap_find(address);
-    if (found < 0 || capacity == 0u)
-        goto done;
-
-    {
-        merc_heap_block_t *block = &g_merc_heap_blocks[found];
-        const uint32_t old_requested = block->requested;
-
-        if (capacity <= block->capacity) {
-            if ((flags & MERC_HEAP_ZERO_MEMORY) != 0u &&
-                requested > old_requested) {
-                memset((uint8_t *)guest_ptr(address) + old_requested, 0,
-                       requested - old_requested);
-            }
-            block->requested = requested;
-            result = address;
-            goto done;
-        }
-
-        if ((uint32_t)found + 1u < g_merc_heap_block_count) {
-            merc_heap_block_t *next = &g_merc_heap_blocks[found + 1];
-            if (!next->in_use &&
-                block->address + block->capacity == next->address &&
-                block->capacity + next->capacity >= capacity) {
-                const uint32_t needed = capacity - block->capacity;
-                if (next->capacity == needed) {
-                    block->capacity = capacity;
-                    merc_heap_remove_block((uint32_t)found + 1u);
-                } else {
-                    block->capacity = capacity;
-                    next = &g_merc_heap_blocks[found + 1];
-                    next->address += needed;
-                    next->capacity -= needed;
-                }
-                if ((flags & MERC_HEAP_ZERO_MEMORY) != 0u &&
-                    requested > old_requested) {
-                    memset((uint8_t *)guest_ptr(address) + old_requested, 0,
-                           requested - old_requested);
-                }
-                block = &g_merc_heap_blocks[found];
-                block->requested = requested;
-                result = address;
-                goto done;
-            }
-        }
-
-        if ((flags & MERC_HEAP_REALLOC_IN_PLACE_ONLY) == 0u) {
-            result = merc_heap_allocate_locked(heap, flags, requested);
-            if (result != 0u) {
-                const uint32_t copy_size =
-                    old_requested < requested ? old_requested : requested;
-                memcpy(guest_ptr(result), guest_ptr(address), copy_size);
-
-                merc_heap_free_locked(address);
-            }
-        }
-    }
-
-done:
-    ReleaseSRWLockExclusive(&g_merc_heap_lock);
-    return result;
-}
-
-static uint32_t merc_heap_size(uint32_t address, uint32_t *size)
-{
-    int32_t found;
-    uint32_t result = 0u;
-
-    AcquireSRWLockShared(&g_merc_heap_lock);
-    found = merc_heap_find(address);
-    if (found >= 0) {
-        *size = g_merc_heap_blocks[found].capacity;
-        result = 1u;
-    }
-    ReleaseSRWLockShared(&g_merc_heap_lock);
-    return result;
-}
-
 /* Lua normally uses the isolated title heap to avoid the retail small-block
  * free lists. That must not hide the engine's reserved main-pool memory when
  * the outer Xbox heap is fragmented. Borrow through Pool::Alloc directly:
@@ -16155,7 +15894,9 @@ static uint32_t merc_main_pool_allocate(uint32_t size, merc_lua_pool_block **blo
      * allocated record and a split free record; avoid its metadata OOM path. */
     if (start < 0x10000u || start >= 0x04000000u ||
         !bytes || bytes > 0x04000000u - start || size > bytes ||
-        size > guest_u32(pool + 8u) || capacity > 7000u ||
+        /* foundry 0.612: the expanded heap has more than retail's 7,000
+         * descriptors (recomp_game_heap.c): this refused every time there */
+        size > guest_u32(pool + 8u) || capacity > 65536u ||
         alloc_begin > capacity || free_end >= alloc_begin ||
         alloc_begin - free_end < 3u ||
         g_esp < 0x20000u || g_esp >= 0x04000000u) return 0u;
@@ -16263,7 +16004,7 @@ void sub_00178870(void)
                 "[LUA-REALLOC-FAIL] block=%08X requested=%u (%08X) "
                 "old=%u (%08X) tracked=%u\n",
                 block, size, size, old_size, old_size,
-                g_merc_heap_block_count);
+                g_merc_heap_live);
         fflush(stderr);
     }
 
@@ -21671,8 +21412,11 @@ int recomp_script_entry_ok(uint32_t entry, uint32_t hash)
     static unsigned said;
     const uint32_t text = guest_u32(entry + 4u), size = guest_u32(entry + 8u), packed = guest_u32(entry + 0xCu);
     if (text >= 0x10000u && text < 0x04000000u && size && size <= 0x400000u &&
-        packed <= 0x400000u && text + packed <= 0x04000000u)
+        packed <= 0x400000u && text + packed <= 0x04000000u) {
+        g_last_script_hash = hash;      /* foundry 0.612: for an error's line */
+        g_last_script_bytes = size;
         return 1;
+    }
     if (said++ < 20u)
         xbox_preview_log_event("guest-snapshot",
             "script %08X: its entry %08X is bad (text %08X, size %u, packed %u; words %08X %08X %08X %08X); not run",

@@ -169,6 +169,9 @@ uint32_t xbox_HeapAlloc(uint32_t size, uint32_t alignment);
  * ranges available for reuse are not counted). */
 uint32_t xbox_HeapFrontierBytes(void);
 void xbox_HeapReport(const char *when);
+/* foundry 0.612: no log line when there's no room; and the bank's record count now and at most. */
+uint32_t xbox_HeapTryAlloc(uint32_t size, uint32_t alignment);
+void xbox_HeapRecords(char *text, size_t bytes);
 
 /** Allocate complete 4 KiB guest pages while retaining the caller's required
  * base alignment. Xbox physical/contiguous allocations own every page they

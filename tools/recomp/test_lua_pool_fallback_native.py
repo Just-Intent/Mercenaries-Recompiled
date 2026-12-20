@@ -23,7 +23,7 @@ float g_xmm0[4],g_xmm1[4],g_xmm2[4],g_xmm3[4],g_xmm4[4],g_xmm5[4],g_xmm6[4],g_xm
 uint64_t g_mm0,g_mm1,g_mm2,g_mm3,g_mm4,g_mm5,g_mm6,g_mm7;
 static unsigned char memory[0x4000000];
 static int ordinary_enabled, ordinary_frees, fallback_events;
-static uint32_t ordinary_address=0xA00000, g_merc_heap_initialized=1, g_merc_heap_handle=1, g_merc_heap_block_count;
+static uint32_t ordinary_address=0xA00000, g_merc_heap_initialized=1, g_merc_heap_handle=1, g_merc_heap_live;
 static jmp_buf error_return;
 #undef RECOMP_ITAIL
 #define RECOMP_ITAIL(a) abort()
