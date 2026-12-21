@@ -959,6 +959,92 @@ SIMPLE_SHARED_EPILOGUES = (
 )
 
 
+# foundry 0.615: retail shares one conditional jump between paths that each
+# compared something else first (a hash switch's cases, Lua's formatter). The
+# translation gives that jump the comparison of the block written just above
+# it, so a path that jumps to it from elsewhere was decided by a comparison it
+# never made. Lua's "%d" (0x1E2273) grew its stack this way on every error
+# with a line number, twice the size each time, until the heap was gone. Each
+# such path makes its own comparison here and goes where the jump would.
+_SHARED_IF = re.compile(r"\s*if \((.*)\) goto (loc_[0-9A-F]{8}); /\* (j\w+):")
+_SHARED_PATH = re.compile(
+    r"    (?:\(void\)0; )?/\* (cmp|test|comiss) ([^\n]+) - (?:flags set for next jcc|sets EFLAGS) \*/\n"
+    r"    goto (loc_[0-9A-F]{8});\n")
+_SHARED_CMP = {"je": "EQ", "jne": "NE", "jg": "G", "jge": "GE", "jl": "L", "jle": "LE",
+               "ja": "A", "jae": "AE", "jb": "B", "jbe": "BE"}
+
+
+def _shared_operands(text: str) -> tuple[str, str]:
+    depth = 0
+    for i, c in enumerate(text):
+        depth += (c == "(") - (c == ")")
+        if c == "," and depth == 0:
+            return text[:i].strip(), text[i + 1:].strip()
+    raise ValueError(text)
+
+
+def _shared_condition(kind: str, left: str, right: str, jump: str) -> str | None:
+    if kind == "comiss":
+        a, b = f"(double)({left})", f"(double)({right})"
+        odd = f"(isnan({a}) || isnan({b}))"
+        return {"jb": f"({odd} || ({left} < {right}))", "jbe": f"({odd} || ({left} <= {right}))",
+                "jae": f"(!{odd} && ({left} >= {right}))", "ja": f"(!{odd} && ({left} > {right}))",
+                }.get(jump)
+    if kind == "cmp":
+        return f"CMP_{_SHARED_CMP[jump]}({left}, {right})" if jump in _SHARED_CMP and \
+            not re.search(r"\b(LO8|HI8|MEM8|LO16|MEM16)\(", left + right) or jump in ("je", "jne") else None
+    return {"je": f"TEST_Z({left}, {right})", "jne": f"TEST_NZ({left}, {right})"}.get(jump)
+
+
+def repair_shared_branches(text: str) -> tuple[str, list[str]]:
+    """Give every path into a shared conditional jump its own comparison."""
+    done: list[str] = []
+    functions = re.split(r"(?m)^(?=void sub_[0-9A-F]{8}(?:_body)?\(void\)\n?\s*\{)", text)
+    for index, body in enumerate(functions):
+        names = [(m.group(1), m.end()) for m in re.finditer(r"(?m)^(loc_[0-9A-F]{8}): ;\n", body)]
+        after = {name: names[i + 1][0] for i, (name, _) in enumerate(names[:-1])}
+        start = dict(names)
+
+        def own(match: re.Match) -> str:
+            kind, operands, target = match.groups()
+            if target not in start or target not in after:
+                return match.group(0)
+            shared = _SHARED_IF.match(body, start[target])
+            if not shared or "_flags" in shared.group(1):
+                return match.group(0)
+            left, right = _shared_operands(operands)
+            condition = _shared_condition(kind, left, right, shared.group(3))
+            if condition is None:
+                raise RuntimeError(f"shared branch {target}: {kind} {operands} for {shared.group(3)}")
+            if condition == shared.group(1):
+                return match.group(0)
+            done.append(target)
+            return (match.group(0).split("\n")[0] + f"\n    if ({condition}) goto {shared.group(2)};"
+                    f" /* {shared.group(3)} at {target}, on this path's own comparison */\n"
+                    f"    goto {after[target]};\n")
+        functions[index] = _SHARED_PATH.sub(own, body)
+    return "".join(functions), done
+
+
+def patch_string_compare_order(text: str) -> tuple[str, int]:
+    """strcmp's "less" (sbb of the last byte comparison's borrow) was lost:
+    the translation left the borrow unset, so it only ever said more or equal."""
+    pattern = re.compile(
+        r"    if \(\(\((?:uint8_t)\)\((LO8\(\w+\))\) != \(uint8_t\)\(((?:MEM8|LO8)\([^\n]*?\))\)\)\) goto (loc_[0-9A-F]{8}); /\* jne")
+    count = 0
+
+    def borrow(match: re.Match) -> str:
+        nonlocal count
+        if f"\n{match.group(3)}: ;\n    eax = _cf ? 0xFFFFFFFF : 0; /* sbb self (CF extend) */" not in text:
+            return match.group(0)
+        head = f"    _cf = ((uint8_t)({match.group(1)}) < (uint8_t)({match.group(2)})); /* the borrow sbb reads */\n"
+        if text[:match.start()].endswith(head):
+            return match.group(0)
+        count += 1
+        return head + match.group(0)
+    return pattern.sub(borrow, text), count
+
+
 def simple_shared_epilogue_patch(address, retail_bytes, registers, locals_size, arguments):
     body = [f'void sub_{address}(void)', '{',
             f'    /* Retail shared epilogue: {retail_bytes.upper()}. */']
@@ -14022,6 +14108,12 @@ def patch_generated(    generated_root: Path, *, allow_missing: bool = False
             )
         )
         traced = patch_deferred_voice_calls(traced)
+        traced, shared = repair_shared_branches(traced)
+        if shared:
+            applied.append(("each path's own comparison at shared branches", path))
+        traced, ordered = patch_string_compare_order(traced)
+        if ordered:
+            applied.append(("string comparisons that say less", path))
         if traced != text:
             documents[path] = (traced, newline)
             applied.append(("opt-in teardown call stack trace", path))
@@ -15754,6 +15846,24 @@ PATCHES += (
         "loc_0004B922: ;\n"
         "    { void recomp_rotor_log(uint32_t, uint32_t, uint32_t); recomp_rotor_log(esi, ebx, eax); }\n"
         "    PUSH32(esp, edi);\n    PUSH32(esp, 0x712F96AC);"),
+)
+
+# foundry 0.615: the shared jumps and setl repair_shared_branches() leaves
+# alone, because the path into them is itself a conditional jump: the flags
+# they read are that jump's comparison, not the block's above them.
+PATCHES += (
+    GeneratedPatch('Array growth: the shared jle at 00217134 on its own comparison',
+        '    if (CMP_GE(MEM32(esi), ebp)) goto loc_00217134; /* jge: greater or equal (signed >=) */\n',
+        '    if (CMP_GE(MEM32(esi), ebp)) { if (CMP_LE(MEM32(esi), ebp)) goto loc_0021717B; goto loc_00217136; } /* jge: greater or equal (signed >=); the shared jle has this comparison */\n'),
+    GeneratedPatch('Array growth: the shared jle at 0021778A on its own comparison',
+        '    if (CMP_GE(MEM32(esi), ebx)) goto loc_0021778A; /* jge: greater or equal (signed >=) */\n',
+        '    if (CMP_GE(MEM32(esi), ebx)) { if (CMP_LE(MEM32(esi), ebx)) goto loc_002177CA; goto loc_0021778C; } /* jge: greater or equal (signed >=); the shared jle has this comparison */\n'),
+    GeneratedPatch('Sorted insert: the shared setl at 0022210B on its own comparison',
+        '    if (CMP_NE(ecx, edx)) goto loc_0022210B; /* jne: not equal / not zero */\n',
+        '    if (CMP_NE(ecx, edx)) { SET_LO8(eax, (CMP_L(ecx, edx)) ? 1 : 0); if (TEST_Z(LO8(eax), LO8(eax))) goto loc_00222118; goto loc_00222112; } /* jne: not equal / not zero; setl has this comparison */\n'),
+    GeneratedPatch('Sorted insert: the shared setl at 0022216B on its own comparison',
+        '    if (CMP_NE(ecx, edx)) goto loc_0022216B; /* jne: not equal / not zero */\n',
+        '    if (CMP_NE(ecx, edx)) { SET_LO8(eax, (CMP_L(ecx, edx)) ? 1 : 0); if (TEST_Z(LO8(eax), LO8(eax))) goto loc_00222178; goto loc_00222172; } /* jne: not equal / not zero; setl has this comparison */\n'),
 )
 
 if __name__ == "__main__":
