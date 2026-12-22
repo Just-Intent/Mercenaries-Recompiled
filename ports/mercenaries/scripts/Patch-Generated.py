@@ -15866,5 +15866,95 @@ PATCHES += (
         '    if (CMP_NE(ecx, edx)) { SET_LO8(eax, (CMP_L(ecx, edx)) ? 1 : 0); if (TEST_Z(LO8(eax), LO8(eax))) goto loc_00222178; goto loc_00222172; } /* jne: not equal / not zero; setl has this comparison */\n'),
 )
 
+# foundry 0.617: the dead kept (recomp_manual.c "the dead, kept"): every body
+# joining the corpse FIFO is noted with its faction mask (vtable +0xE0) and whether it's dead (+0x1CC), one
+# past the map's sleeping count is taken off its record (as Actor_Remove
+# does), and the awake one that makes room is recomp_corpse_evict's choice.
+PATCHES += (
+    GeneratedPatch("Bodies noted at 0004FD50",
+        "loc_0004FD50: ;\n"
+        "    PUSH32(esp, esi);\n"
+        "    esi = ecx;\n",
+        "loc_0004FD50: ;\n"
+        "    PUSH32(esp, esi);\n"
+        "    esi = ecx;\n"
+        "    { uint32_t _factions;   /* foundry 0.617: also one in the list already (subdued, now killed) */\n"
+        "    { uint32_t _icall_esp = g_esp;\n"
+        "    eax = MEM32(esi);\n"
+        "    PUSH32(esp, 0); RECOMP_ICALL_SAFE(MEM32(eax + 0xE0), _icall_esp); /* its faction mask */\n"
+        "    }\n"
+        "    _factions = eax;\n"
+        "    { uint32_t _icall_esp = g_esp;\n"
+        "    eax = MEM32(esi);\n"
+        "    ecx = esi;\n"
+        "    PUSH32(esp, 0); RECOMP_ICALL_SAFE(MEM32(eax + 0x1CC), _icall_esp); /* dead, not subdued */\n"
+        "    }\n"
+        "    { void recomp_corpse_note(uint32_t, uint32_t, uint32_t); recomp_corpse_note(esi, _factions, LO8(eax)); }\n"
+        "    }\n"),
+    GeneratedPatch("Bodies chosen at 0004FD5D",
+        "loc_0004FD5D: ;\n"
+        "    eax = MEM32(0x30D4D0);\n"
+        "    { uint32_t recomp_corpse_fifo(void); if ((int32_t)eax < (int32_t)recomp_corpse_fifo()) goto loc_0004FD7C; }   /* foundry 0.472: a map's size */\n"
+        "\nloc_0004FD6A: ;\n"
+        "    eax = MEM32(0x30D4C4);\n"
+        "    ecx = MEM32(eax + 8);\n"
+        "    edx = MEM32(ecx);\n",
+        "loc_0004FD5D: ;\n"
+        "    { uint32_t recomp_corpse_evict_asleep(void); ecx = recomp_corpse_evict_asleep(); }\n"
+        "    if (ecx) { PUSH32(esp, 0); sub_001EE0E0(); }\n"
+        "    { uint32_t recomp_corpse_evict(uint32_t); ecx = recomp_corpse_evict(esi); }\n"
+        "    eax = MEM32(0x30D4D0);\n"
+        "    if (!ecx) goto loc_0004FD7C;\n"
+        "\nloc_0004FD6A: ;\n"
+        "    edx = MEM32(ecx);\n"),
+)
+
+# foundry 0.617: rows of a mod's own under the pay on the contract-complete
+# panel (the element drawn by 0xE8140: a frame 400 wide sized from its text
+# rows, then the title, the fee, and the bonus when there is one). 0x87B800:
+# how many (6 at most); 0x87B810 + 96 i: the row's text (64 bytes) and its
+# value (32), written by Foundry Console's Foundry_ResultLine. The frame
+# grows by the rows (+0x14, a row's height) and each is drawn as the bonus
+# is, its value at the right edge, narrower if the two don't fit. They're
+# cleared as the screen ends (0x184266).
+PATCHES += (
+    GeneratedPatch("Result rows: the panel's height at 000E81C3",
+        "loc_000E81C3: ;\n",
+        "loc_000E81C3: ;\n"
+        "    { const uint32_t _rows = MEM32(0x87B800u); if (_rows && _rows <= 6u) MEMF(esp + 0xC) = MEMF(esp + 0xC) + (float)_rows * MEMF(esp + 0x14); }   /* foundry 0.617 */\n"),
+    GeneratedPatch("Result rows drawn at 000E855A",
+        "loc_000E855A: ;\n",
+        "loc_000E855A: ;\n"
+        "    { const uint32_t _rows = MEM32(0x87B800u);   /* foundry 0.617: a mod's own rows */\n"
+        "      const float _x = MEMF(esp + 0x10) - MEMF(esi + 0x2C), _step = MEMF(esp + 0x14);\n"
+        "      float _y = MEMF(esp + 0xC) - MEMF(esi + 0x30);\n"
+        "      for (uint32_t _r = 0; _rows <= 6u && _r < _rows; _r++) {\n"
+        "        const uint32_t _text = 0x87B810u + 96u * _r, _value = _text + 64u;\n"
+        "        const float _right = MEMF(esi + 0x34) + MEMF(esi + 0x3C) - MEMF(esi + 0x44) - MEMF(esi + 0x2C);\n"
+        "        float _tw, _vw, _sx = 1.3f;\n"
+        "        _y += _step;\n"
+        "        PUSH32(esp, 0x3FA66666); PUSH32(esp, 0xA9512042u); PUSH32(esp, _text); ecx = esi;\n"
+        "        PUSH32(esp, 0); sub_0020BA60();\n"
+        "        _tw = (float)fp_top(); fp_pop();\n"
+        "        PUSH32(esp, 0x3FA66666); PUSH32(esp, 0xA9512042u); PUSH32(esp, _value); ecx = esi;\n"
+        "        PUSH32(esp, 0); sub_0020BA60();\n"
+        "        _vw = (float)fp_top(); fp_pop();\n"
+        "        if (_tw + _vw + 12.0f > _right - _x && _right - _x > 12.0f) { const float _k = (_right - _x - 12.0f) / (_tw + _vw); _sx *= _k; _vw *= _k; }\n"
+        "        for (int _v = 0; _v < 2; _v++) {\n"
+        "          if (!MEM8(_v ? _value : _text)) continue;\n"
+        "          PUSH32(esp, 0x80606060u); PUSH32(esp, 1); PUSH32(esp, 0); PUSH32(esp, 0);\n"
+        "          PUSH32(esp, MEM32(esi + 0x3C)); PUSH32(esp, 0x3FA66666);\n"
+        "          esp = esp - 4; MEMF(esp) = _sx;\n"
+        "          PUSH32(esp, 0xA9512042u);\n"
+        "          esp = esp - 8; MEMF(esp + 4) = _y; MEMF(esp) = _v ? _right - _vw : _x;\n"
+        "          PUSH32(esp, _v ? _value : _text); ecx = esi;\n"
+        "          PUSH32(esp, 0); sub_000DC530();\n"
+        "        }\n"
+        "      } }\n"),
+    GeneratedPatch("Result rows cleared at 00184266",
+        "loc_00184266: ;\n",
+        "loc_00184266: ;\n    MEM32(0x87B800u) = 0;   /* foundry 0.617: the rows were this screen's */\n"),
+)
+
 if __name__ == "__main__":
     main()

@@ -21897,6 +21897,157 @@ uint32_t recomp_corpse_fifo(void)
     return (map > 0u && map <= 1000u) ? map : guest_u32(0x30D3D0u);
 }
 
+/* foundry 0.617: the dead, kept. Retail takes a corpse away four ways, none
+ * a timer: the FIFO (0x30D4C0, rs.ini's 10; 0x4FD50 adds one and destroys
+ * the first), a settled one once off screen (0x562E0; not while 0x87BF03 is
+ * set), its level going, and sleep: past its hibernation distance (212 m) a
+ * person's record (actor + 8) saves its state, dead included, and makes it
+ * again as the player comes back, but one a spawner made (street crowds,
+ * scripts' spawns) carries record flag 0x20, "die on sleeping", and is gone.
+ * On a map that keeps its dead (Foundry_MapAi) the flag is taken off as they
+ * die, so they sleep and come back dead as placed people do.
+ * The subdued join the FIFO too (0x50160): they're noted, but not counted as
+ * dead, and never taken for room while asleep (a captive far off).
+ * Every body is noted here as it enters the FIFO: its record, the record's
+ * id, when, and whether a civilian's. Past the map's awake count (0x87BF0C)
+ * the one taken is the farthest and oldest (a second dead counts 0.2 m),
+ * those off screen (actor + 0x154 below 0) before those in sight, and with
+ * the byte at 0x87B608 set every other faction's before a civilian's. Past
+ * 0x87B604 asleep (0: 400) a sleeping one goes by the same order, as
+ * Actor_Remove takes a sleeping person (0x1EE0E0 on its record).
+ * 0x87B600: 0 after a level load (Foundry Console), 1 once this list has been
+ * emptied for the level. 0x87B610 + 4 f: people of faction f dead since the
+ * count began (Foundry_CountDeaths; one of two factions counts for both),
+ * 0x87B630 all of them, within the radius at 0x87B63C (0: anywhere) of
+ * 0x87B634, 0x87B638 (x, z). */
+static float g_ai_player_x, g_ai_player_z;
+static int g_ai_player_seen;
+#define RECOMP_BODY_GEN    0x87B600u
+#define RECOMP_BODY_ASLEEP 0x87B604u
+#define RECOMP_BODY_CIVS   0x87B608u
+#define RECOMP_BODY_DEATHS 0x87B610u
+#define RECOMP_BODIES      4096u
+typedef struct { uint32_t record, id; ULONGLONG since; int civ, dead; } recomp_body;
+static recomp_body g_bodies[RECOMP_BODIES];
+static uint32_t g_body_count, g_body_taken, g_body_taken_asleep, g_body_taken_civ;
+
+static int recomp_body_live(const recomp_body *b)
+{
+    return recomp_guard_guest_span(b->record, 0x40u) && guest_u32(b->record + 0x28u) == b->id &&
+           !(guest_u8(b->record + 0x30u) & 4u);
+}
+static int recomp_body_asleep(const recomp_body *b)
+{
+    return (guest_u8(b->record + 0x30u) & 8u) != 0;
+}
+static void recomp_body_level(void)
+{
+    if (guest_u32(RECOMP_BODY_GEN)) return;
+    g_body_count = g_body_taken = g_body_taken_asleep = g_body_taken_civ = 0;
+    *(volatile uint32_t *)guest_ptr(RECOMP_BODY_GEN) = 1u;
+}
+static double recomp_body_score(const recomp_body *b, ULONGLONG now, int unseen)
+{
+    const float dx = guest_f32(b->record + 8u) - g_ai_player_x, dz = guest_f32(b->record + 0x10u) - g_ai_player_z;
+    double v = (g_ai_player_seen ? sqrt((double)dx * dx + (double)dz * dz) : 0.0) + (double)(now - b->since) * 0.0002;
+    if (unseen) v += 1.0e6;
+    if (!b->civ && guest_u8(RECOMP_BODY_CIVS)) v += 1.0e7;
+    return v;
+}
+static recomp_body *recomp_body_find(uint32_t record)
+{
+    for (uint32_t i = 0; i < g_body_count; i++)
+        if (g_bodies[i].record == record && recomp_body_live(&g_bodies[i])) return &g_bodies[i];
+    return NULL;
+}
+void recomp_corpse_note(uint32_t actor, uint32_t factions, uint32_t dead)
+{
+    if (!recomp_guard_guest_span(actor, 0x960u)) return;
+    const uint32_t record = guest_u32(actor + 8u);
+    if (!recomp_guard_guest_span(record, 0x40u)) return;
+    recomp_body_level();
+    if (dead && guest_u8(0x87BF03u))
+        *(volatile uint8_t *)guest_ptr(record + 0x30u) &= (uint8_t)~0x20u;
+    recomp_body *had = recomp_body_find(record);
+    if (had && (had->dead || !dead)) return;    /* one that slept and is back */
+    if (had) had->dead = 1;                     /* subdued before, killed now */
+    uint32_t n = 0;
+    if (!had) {
+    for (uint32_t i = 0; i < g_body_count; i++)
+        if (recomp_body_live(&g_bodies[i]) && g_bodies[i].record != record) g_bodies[n++] = g_bodies[i];
+    if (n == RECOMP_BODIES) memmove(g_bodies, g_bodies + 1, --n * sizeof(g_bodies[0]));
+    g_bodies[n].record = record;
+    g_bodies[n].id = guest_u32(record + 0x28u);
+    g_bodies[n].since = GetTickCount64();
+    g_bodies[n].civ = (factions & 0x80u) != 0;
+    g_bodies[n].dead = dead != 0;
+    g_body_count = n + 1u;
+    }
+    if (!dead) return;
+    const float r = guest_f32(0x87B63Cu), dx = guest_f32(actor + 0xE0u) - guest_f32(0x87B634u),
+                dz = guest_f32(actor + 0xE8u) - guest_f32(0x87B638u);
+    if (r > 0.0f && dx * dx + dz * dz > r * r) return;
+    for (uint32_t f = 0; f < 9u; f++)
+        if (f == 8u || (factions & (1u << f)))
+            *(volatile uint32_t *)guest_ptr(RECOMP_BODY_DEATHS + 4u * f) = guest_u32(RECOMP_BODY_DEATHS + 4u * f) + 1u;
+}
+/* the awake body to destroy before this one joins the FIFO, or 0 */
+uint32_t recomp_corpse_evict(uint32_t actor)
+{
+    if ((int32_t)guest_u32(0x30D4D0u) < (int32_t)recomp_corpse_fifo()) return 0;
+    uint32_t node = guest_u32(0x30D4C4u);
+    const uint32_t first = recomp_guard_guest_span(node, 16u) ? guest_u32(node + 8u) : 0u;
+    if (!guest_u8(0x87BF03u)) return first;      /* retail's choice */
+    const ULONGLONG now = GetTickCount64();
+    uint32_t best = 0;
+    int civ = 0;
+    double most = -1.0;
+    for (uint32_t i = 0; i < 2048u && node != 0x30D4C0u && recomp_guard_guest_span(node, 16u); i++, node = guest_u32(node + 4u)) {
+        const uint32_t a = guest_u32(node + 8u);
+        if (a == actor || !recomp_guard_guest_span(a, 0x960u)) continue;
+        const recomp_body *b = recomp_body_find(guest_u32(a + 8u));
+        const double v = b ? recomp_body_score(b, now, guest_f32(a + 0x154u) < 0.0f) : 0.0;
+        if (v > most) { most = v; best = a; civ = b && b->civ; }
+    }
+    if (!best) best = first == actor ? 0u : first;
+    if (best) { g_body_taken++; g_body_taken_civ += civ; }
+    return best;
+}
+/* the record of a sleeping body to take away, or 0 */
+uint32_t recomp_corpse_evict_asleep(void)
+{
+    if (!guest_u8(0x87BF03u)) return 0;
+    const uint32_t cap = guest_u32(RECOMP_BODY_ASLEEP) ? guest_u32(RECOMP_BODY_ASLEEP) : 400u;
+    const ULONGLONG now = GetTickCount64();
+    const recomp_body *best = NULL;
+    uint32_t n = 0;
+    double most = -1.0;
+    for (uint32_t i = 0; i < g_body_count; i++) {
+        const recomp_body *b = &g_bodies[i];
+        if (!b->dead || !recomp_body_live(b) || !recomp_body_asleep(b)) continue;
+        n++;
+        const double v = recomp_body_score(b, now, 1);
+        if (v > most) { most = v; best = b; }
+    }
+    if (n <= cap || !best) return 0;
+    g_body_taken_asleep++;
+    g_body_taken_civ += best->civ;
+    return best->record;
+}
+static void recomp_body_log(void)
+{
+    static uint32_t last = UINT32_MAX;
+    uint32_t asleep = 0, live = 0, civ = 0;
+    for (uint32_t i = 0; i < g_body_count; i++)
+        if (recomp_body_live(&g_bodies[i])) { live++; civ += g_bodies[i].civ; asleep += recomp_body_asleep(&g_bodies[i]); }
+    const uint32_t key = live * 65536u + asleep * 256u + g_body_taken + g_body_taken_asleep;
+    if (key == last) return;
+    last = key;
+    xbox_preview_log_sample("guest-snapshot", "bodies: %u (%u civilians'), %u of them asleep; %u in the game's list, %u at most; "
+                            "taken for room %u awake, %u asleep (%u civilians')", live, civ, asleep, guest_u32(0x30D4D0u),
+                            recomp_corpse_fifo(), g_body_taken, g_body_taken_asleep, g_body_taken_civ);
+}
+
 /* the scheduler's budget in seconds: the map's (0x87BF08) or retail's */
 double recomp_ai_budget(void)
 {
@@ -21914,9 +22065,7 @@ double recomp_ai_budget(void)
  * the player (the player's AI found by its actor's vtable, 0x2E32B8, the
  * frame before). Counted in the 5 s 'ai:' line. */
 static double g_ai_last_ms;
-static float g_ai_player_x, g_ai_player_z;
 static uint32_t g_ai_player_actor;
-static int g_ai_player_seen;
 static unsigned g_ai_kept_under, g_ai_kept_near, g_ai_let_slow;
 int recomp_ai_keep_full(uint32_t ai, uint32_t state)
 {
@@ -22022,6 +22171,7 @@ void recomp_ai_tick_end(void)
                                     g_ai_let_slow);
         g_ai_kept_under = g_ai_kept_near = g_ai_let_slow = 0;
         recomp_fog_log();
+        recomp_body_log();   /* 0.617 */
         g_ai_ticks = 0;
         g_ai_sum_ms = g_ai_max_ms = g_ai_frame_sum_ms = g_ai_frame_max_ms = g_ai_log_s = 0;
         g_ai_peak = g_ai_slowed_peak = 0;
