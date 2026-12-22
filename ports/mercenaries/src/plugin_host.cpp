@@ -314,6 +314,8 @@ extern "C" void merc_plugins_guest_freed(uint32_t base,uint32_t bytes) {
     for(;it!=touched.end()&&it->first<end;++it)it->second.stale=true;
 }
 extern "C" void merc_plugins_level_loaded(void) {touched.clear();}
+/* foundry 0.619: a line of the port's own in plugins.log (a script's error) */
+extern "C" void merc_plugins_note(const char *line) {if(log_file&&line)record(line);}
 extern "C" const char *merc_plugins_error(void) {return failure.c_str();}
 extern "C" int merc_plugins_initialize(void *base,size_t bytes) {
     if(initialized){failure="Plugin host was initialized twice.";return 0;}

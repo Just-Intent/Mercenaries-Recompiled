@@ -3057,6 +3057,35 @@ static void recomp_hq_note_script_error(uint32_t vm);
  * is read-only and covers failures after the HQ has already relocated us. */
 static void recomp_lua_memory_note(uint32_t vm);
 static uint32_t g_last_script_hash, g_last_script_bytes;
+/* foundry 0.619: a script's error ends the function it's in and every one that
+ * called it, and retail says nothing: a side contract stopped between two of
+ * its own log lines. Into plugins.log beside them, with the script's name
+ * hash (the game's five script slots, 0x371848, or the first, 0x3717A0; the
+ * state at +0x1C, the hash at +0x28). The same message from the same script
+ * is counted, and logged again at its 10th, 100th, 1000th ... */
+static void recomp_lua_error_note(uint32_t vm, uint32_t status, int loading, const char *message)
+{
+    static struct { uint32_t key, count; } seen[64];
+    void merc_plugins_note(const char *line);
+    uint32_t script = 0, key = 0x811C9DC5u, power = 1;
+    if (guest_u32(0x3717BCu) == vm) script = guest_u32(0x3717C8u);
+    for (uint32_t i = 0; !script && i < 5u; i++)
+        if (guest_u32(0x371848u + i * 0xA4u + 0x1Cu) == vm) script = guest_u32(0x371848u + i * 0xA4u + 0x28u);
+    if (loading) script = g_last_script_hash;
+    for (const char *t = message; *t; t++) key = (key ^ (uint8_t)*t) * 0x01000193u;
+    key ^= script * 0x9E3779B1u;
+    if (!key) key = 1;
+    unsigned slot = key % 64u;
+    if (seen[slot].key != key) { seen[slot].key = key; seen[slot].count = 0; }
+    const uint32_t count = ++seen[slot].count;
+    while (power < count && power < 1000000000u) power *= 10u;
+    if (power != count) return;
+    char line[560], times[32] = "";
+    if (count > 1) snprintf(times, sizeof(times), " (%u times now)", count);
+    snprintf(line, sizeof(line), "lua error: script %08X%s: %s%s; what was running stopped there", script,
+             loading ? " as it loaded" : status == 4u ? " (out of memory)" : "", message, times);
+    merc_plugins_note(line);
+}
 void recomp_lua_pcall_checkpoint(uint32_t vm, uint32_t status, uint32_t description)
 {
     if (description == 0u) recomp_lua_memory_note(vm);
@@ -3081,6 +3110,7 @@ void recomp_lua_pcall_checkpoint(uint32_t vm, uint32_t status, uint32_t descript
     /* foundry 0.612: which script (its name's hash); and every one that ran
      * out of memory: the log keeps one a second of a kind, and the first hid
      * the failure that stopped the function around it */
+    recomp_lua_error_note(vm, status, description == 0u, message);
     if (status == 4u)
         xbox_preview_log_sample("lua-error", "vm=%08X status=4 caller=%.120s message=%s; last script %08X, %u bytes",
                                 vm, desc, message, g_last_script_hash, g_last_script_bytes);
