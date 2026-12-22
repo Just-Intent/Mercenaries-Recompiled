@@ -20558,6 +20558,8 @@ int recomp_loadscreen_wait(uint32_t entry)
     return 1;
 }
 
+#include "loading_pictures.h"
+
 /* A small allocation that failed with the main heap half empty (0.300).
  * Gaza's runs hung out of memory on their sixth level load, making a layer's
  * objects: the actor pool (0x31BDF8) asked for a 0x200-byte block (0x3A370 ->
