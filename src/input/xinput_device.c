@@ -917,9 +917,21 @@ static DWORD input_get_state(DWORD dwPort, XBOX_INPUT_STATE *pState, BOOL overla
     return ERROR_SUCCESS;
 }
 
+/* Foundry 0.616: when D-pad left (the left arrow key by default) was last
+ * pressed, for the port's log of retail's TOGGLE FLAGS (faction icons over
+ * everyone's heads). */
+volatile ULONGLONG g_input_dpad_left_ms;
 DWORD xbox_InputGetState(DWORD dwPort, XBOX_INPUT_STATE *pState)
 {
-    return input_get_state(dwPort, pState, FALSE);
+    static WORD was[XBOX_MAX_CONTROLLERS];
+    const DWORD result = input_get_state(dwPort, pState, FALSE);
+    if (result == ERROR_SUCCESS && dwPort < XBOX_MAX_CONTROLLERS) {
+        const WORD now = pState->Gamepad.wButtons & XBOX_GAMEPAD_DPAD_LEFT;
+        if (now && !was[dwPort])
+            g_input_dpad_left_ms = GetTickCount64();
+        was[dwPort] = now;
+    }
+    return result;
 }
 
 /* Host camera only. The caller consumes this separate packet; retail still

@@ -196,6 +196,27 @@ static void preview_snapshot(const char *reason)
         state,camera,x,y,z,g_nv2a_pfifo_diag_submission,g_nv2a_pfifo_diag_stage,
         g_nv2a_pfifo_diag_method,stats.draw_calls,stats.vertices_submitted,stats.clears,stats.methods_ignored);
     { void recomp_hq_preview_snapshot(void); recomp_hq_preview_snapshot(); }
+    /* Foundry 0.616: retail's flag mode (0x35D5E8: TOGGLE FLAGS, or Lua's
+     * Ui_EnableFlagMode) draws a faction icon over everyone, not only
+     * officers. Each change is logged with when D-pad left (the left arrow
+     * key) was last pressed, which toggles it. */
+    if(g_xbox_mem_offset) {
+        extern volatile ULONGLONG g_input_dpad_left_ms;
+        static int flags_was=-1;
+        const int flags=*(const uint8_t*)((uintptr_t)g_xbox_mem_offset+0x35D5E8u)!=0;
+        if(flags!=flags_was) {
+            const ULONGLONG pressed=g_input_dpad_left_ms;
+            if(flags_was>=0) {
+                if(pressed)
+                    xbox_preview_log_event("flag-mode","%s: faction icons over %s; D-pad left (TOGGLE FLAGS, the left arrow key by default) last pressed %llu ms before this check",
+                        flags?"on":"off",flags?"everyone":"officers only",(unsigned long long)(GetTickCount64()-pressed));
+                else
+                    xbox_preview_log_event("flag-mode","%s: faction icons over %s; D-pad left (TOGGLE FLAGS) not pressed since the game started",
+                        flags?"on":"off",flags?"everyone":"officers only");
+            }
+            flags_was=flags;
+        }
+    }
     { void recomp_music_preview_snapshot(void); recomp_music_preview_snapshot(); }
     xbox_preview_log_event("world-loading",
         "ready=%d world_pos=%.3f,%.3f,%.3f freecam=%d awake=%u stream_used=%u stream_active=%u stream_pending=%u",
