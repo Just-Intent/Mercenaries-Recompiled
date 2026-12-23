@@ -2959,11 +2959,15 @@ static void foundry_lua_call(unsigned index)
     FOUNDRY_LUA_T(g, 4) FOUNDRY_LUA_T(g, 5) FOUNDRY_LUA_T(g, 6) FOUNDRY_LUA_T(g, 7)
 FOUNDRY_LUA_T8(0) FOUNDRY_LUA_T8(1) FOUNDRY_LUA_T8(2) FOUNDRY_LUA_T8(3)
 FOUNDRY_LUA_T8(4) FOUNDRY_LUA_T8(5) FOUNDRY_LUA_T8(6) FOUNDRY_LUA_T8(7)
+FOUNDRY_LUA_T8(8) FOUNDRY_LUA_T8(9) FOUNDRY_LUA_T8(10) FOUNDRY_LUA_T8(11)
+FOUNDRY_LUA_T8(12) FOUNDRY_LUA_T8(13) FOUNDRY_LUA_T8(14) FOUNDRY_LUA_T8(15)
 #define FOUNDRY_LUA_P8(g) foundry_lua_##g##_0, foundry_lua_##g##_1, foundry_lua_##g##_2, foundry_lua_##g##_3, \
     foundry_lua_##g##_4, foundry_lua_##g##_5, foundry_lua_##g##_6, foundry_lua_##g##_7
 static const recomp_func_t foundry_lua_trampolines[FOUNDRY_LUA_MAX] = {
     FOUNDRY_LUA_P8(0), FOUNDRY_LUA_P8(1), FOUNDRY_LUA_P8(2), FOUNDRY_LUA_P8(3),
     FOUNDRY_LUA_P8(4), FOUNDRY_LUA_P8(5), FOUNDRY_LUA_P8(6), FOUNDRY_LUA_P8(7),
+    FOUNDRY_LUA_P8(8), FOUNDRY_LUA_P8(9), FOUNDRY_LUA_P8(10), FOUNDRY_LUA_P8(11),
+    FOUNDRY_LUA_P8(12), FOUNDRY_LUA_P8(13), FOUNDRY_LUA_P8(14), FOUNDRY_LUA_P8(15),
 };
 
 static recomp_func_t foundry_lua_lookup(uint32_t xbox_va)
@@ -13357,6 +13361,8 @@ void recomp_target_manager_checkpoint(uint32_t stage, uint32_t manager,
     }
 }
 
+#include "crowd_scale.h"
+
 uint32_t recomp_traffic_random_path_target(uint32_t manager,
                                            uint32_t path_record,
                                            uint32_t target)
@@ -13367,7 +13373,7 @@ uint32_t recomp_traffic_random_path_target(uint32_t manager,
     const uint32_t path = guest_u32(path_record);
     const uint32_t zone = guest_u32(path_record + 4u);
     const uint32_t network = guest_u32(path_record + 8u);
-    uint32_t result = target;
+    uint32_t result = recomp_crowd_target(manager, path, zone, network, target);
 
     if (!initialized) {
         const char *value = getenv("MERCENARIES_TEST_TRAFFIC_RANDOM_PATH_TARGET_CAP");

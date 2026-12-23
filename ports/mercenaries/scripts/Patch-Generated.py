@@ -15957,6 +15957,12 @@ PATCHES += (
         "          PUSH32(esp, 0); sub_000DC530();\n"
         "        }\n"
         "      } }\n"),
+    GeneratedPatch("Crowds scaled where routes come into range",
+        "    eax = MEM32(esi + -24);\n    xmm1 = xmm1 + MEMF(0x2DC34C); /* addss */\n",
+        "    eax = MEM32(esi + -24);\n    xmm1 = xmm1 + MEMF(0x2DC34C); /* addss */\n    { float recomp_crowd_spacing(float, uint32_t); xmm1 = recomp_crowd_spacing(xmm1, eax); }   /* foundry 0.621 */\n"),
+    GeneratedPatch("Crowds scaled for civilians on foot",
+        "    recomp_xmm_loadss(xmm0v, esi + 0x27C); /* movss */\n    MEMF(esp + 0x98) = xmm0; /* movss */\n    if (TEST_Z(LO8(eax), LO8(eax))) goto loc_0016B340;",
+        "    recomp_xmm_loadss(xmm0v, esi + 0x27C); /* movss */\n    { float recomp_crowd_people_spacing(float); xmm0 = recomp_crowd_people_spacing(xmm0); }   /* foundry 0.621 */\n    MEMF(esp + 0x98) = xmm0; /* movss */\n    if (TEST_Z(LO8(eax), LO8(eax))) goto loc_0016B340;"),
     GeneratedPatch("Result rows cleared at 00184266",
         "loc_00184266: ;\n",
         "loc_00184266: ;\n    MEM32(0x87B800u) = 0;   /* foundry 0.617: the rows were this screen's */\n"),
