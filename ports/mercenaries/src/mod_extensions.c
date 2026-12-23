@@ -121,6 +121,32 @@ int recomp_mod_pda_fixed_price(uint32_t shop, uint32_t index)
     return faction && faction != MAFIA_FACTION;
 }
 
+/* 0.623: what an item's price is multiplied by, for a map whose shop gets
+ * cheaper or dearer with its contracts. Foundry Console lists them at
+ * 0x87CD00: 'PRIC', how many (64 at most), then at +16 each item's support
+ * weapon (the PDA's), its ammunition (what's charged) and the factor. */
+#define SHOP_PRICES 0x87CD00u
+static float shop_price(uint32_t name, uint32_t field)
+{
+    const uint32_t n = U32(SHOP_PRICES + 4u);
+    if (!name || U32(SHOP_PRICES) != 0x50524943u || n > 64u) return 1.0f;
+    for (uint32_t i = 0; i < n; i++)
+        if (U32(SHOP_PRICES + 16u + 12u * i + field) == name) {
+            const float f = F32(SHOP_PRICES + 16u + 12u * i + 8u);
+            return f >= 0.0f && f <= 10.0f ? f : 1.0f;
+        }
+    return 1.0f;
+}
+
+float recomp_shop_price_weapon(uint32_t ammo_template) { return shop_price(ammo_template, 4u); }
+
+float recomp_shop_price_pda(uint32_t shop, uint32_t index)
+{
+    if (index >= U32(shop + 0x1794) || index >= 128u) return 1.0f;
+    const uint32_t item = U32(shop + 0x1194 + index * 12);
+    return item < U32(shop + 0x1190) && item < 128u ? shop_price(U32(shop + 0x198 + item * 32), 0u) : 1.0f;
+}
+
 int recomp_mod_pda_has_available_supplier(uint32_t shop)
 {
     if (!recomp_mod_faction_support()) return 0;

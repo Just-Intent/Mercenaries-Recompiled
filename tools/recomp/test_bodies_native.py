@@ -66,20 +66,20 @@ int main(void)
     link_all(all, 4); assert(recomp_corpse_evict(ACTOR(9)) == ACTOR(1));
     assert(!recomp_corpse_evict_asleep());
     /* a new level, the dead kept there */
-    w32(0x87B600, 0); memory[0x87BF03] = 1;
-    memset(memory + 0x87B610, 0, 32 + 4);
+    w32(0x87C600, 0); memory[0x87BF03] = 1;
+    memset(memory + 0x87C610, 0, 32 + 4);
     die(1, 50, 0, -1, nk);
     assert(g_body_count == 1 && memory[RECORD(1) + 0x30] == 0x10);
     now_ms += 60000; die(2, 55, 0, -1, civ); die(3, 300, 0, 1, civ); die(4, 20, 0, -1, civ);
     die(4, 20, 0, -1, civ);                                  /* back from sleep: not a new one */
-    assert(g_body_count == 4 && guest_u32(0x87B610 + 28) == 3 && guest_u32(0x87B610 + 8) == 1 && guest_u32(0x87B630) == 4);
+    assert(g_body_count == 4 && guest_u32(0x87C610 + 28) == 3 && guest_u32(0x87C610 + 8) == 1 && guest_u32(0x87C630) == 4);
     assert(recomp_corpse_evict(ACTOR(9)) == ACTOR(1));       /* 50 m and 12 for its minute, against 55 */
     now_ms += 1; g_bodies[0].since = now_ms;
     assert(recomp_corpse_evict(ACTOR(9)) == ACTOR(2));       /* the farther; 3 is in sight */
-    memory[0x87B608] = 1;
+    memory[0x87C608] = 1;
     assert(recomp_corpse_evict(ACTOR(9)) == ACTOR(1));       /* civilians' last */
     /* asleep: past the cap, the farthest of them, civilians' last */
-    w32(0x87B604, 2);
+    w32(0x87C604, 2);
     memory[RECORD(2) + 0x30] |= 8; memory[RECORD(3) + 0x30] |= 8;
     assert(!recomp_corpse_evict_asleep());
     memory[RECORD(4) + 0x30] |= 8;
@@ -90,19 +90,19 @@ int main(void)
     assert(recomp_corpse_evict_asleep() == RECORD(3));
     recomp_body_log();
     /* counted within an area only */
-    memset(memory + 0x87B610, 0, 36); wf(0x87B634, 100); wf(0x87B638, 0); wf(0x87B63C, 50);
+    memset(memory + 0x87C610, 0, 36); wf(0x87C634, 100); wf(0x87C638, 0); wf(0x87C63C, 50);
     die(5, 120, 0, 1, civ); die(6, 151, 0, 1, civ);
-    assert(guest_u32(0x87B610 + 28) == 1 && guest_u32(0x87B630) == 1);
+    assert(guest_u32(0x87C610 + 28) == 1 && guest_u32(0x87C630) == 1);
     /* subdued: noted, not counted, not taken asleep, the flag kept; then killed */
-    is_dead = 0; wf(0x87B63C, 0);
+    is_dead = 0; wf(0x87C63C, 0);
     die(8, 5000, 0, 1, civ);
-    assert(guest_u32(0x87B630) == 1 && memory[RECORD(8) + 0x30] == 0x30);
+    assert(guest_u32(0x87C630) == 1 && memory[RECORD(8) + 0x30] == 0x30);
     memory[RECORD(8) + 0x30] |= 8; memory[RECORD(1) + 0x30] &= ~4;
     assert(recomp_corpse_evict_asleep() != RECORD(8));
     is_dead = 1; die(8, 5000, 0, 1, civ);
-    assert(guest_u32(0x87B630) == 2 && memory[RECORD(8) + 0x30] == 0x10);
+    assert(guest_u32(0x87C630) == 2 && memory[RECORD(8) + 0x30] == 0x10);
     /* a new level starts the list again */
-    w32(0x87B600, 0); die(7, 1, 1, 1, 0);
+    w32(0x87C600, 0); die(7, 1, 1, 1, 0);
     assert(g_body_count == 1);
     for (int i = 0; i < 5000; i++) { w32(RECORD(7) + 0x28, 9000u + i); recomp_corpse_note(ACTOR(7), 0, 1); }
     assert(g_body_count == 1);

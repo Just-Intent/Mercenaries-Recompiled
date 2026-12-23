@@ -21295,7 +21295,7 @@ int recomp_reward_skip(uint32_t entry)
  * off their loops at whoever shot them; no template property stops it (the
  * civilian AI passes shots to the base handler too). An AI whose owner's
  * template (its Name, as retail's serialization finds it: Actor +8 -> record
- * +4 -> property tables, 0x8D39BDE6) is in the list at 0x87B000 (count, then
+ * +4 -> property tables, 0x8D39BDE6) is in the list at 0x87C000 (count, then
  * up to 15 name hashes; Foundry Console's Foundry_IgnoreAttacks fills it,
  * each load clears it) adds no enemy. */
 static uint32_t recomp_actor_template_name(uint32_t actor)
@@ -21951,20 +21951,20 @@ uint32_t recomp_corpse_fifo(void)
  * id, when, and whether a civilian's. Past the map's awake count (0x87BF0C)
  * the one taken is the farthest and oldest (a second dead counts 0.2 m),
  * those off screen (actor + 0x154 below 0) before those in sight, and with
- * the byte at 0x87B608 set every other faction's before a civilian's. Past
- * 0x87B604 asleep (0: 400) a sleeping one goes by the same order, as
+ * the byte at 0x87C608 set every other faction's before a civilian's. Past
+ * 0x87C604 asleep (0: 400) a sleeping one goes by the same order, as
  * Actor_Remove takes a sleeping person (0x1EE0E0 on its record).
- * 0x87B600: 0 after a level load (Foundry Console), 1 once this list has been
- * emptied for the level. 0x87B610 + 4 f: people of faction f dead since the
+ * 0x87C600: 0 after a level load (Foundry Console), 1 once this list has been
+ * emptied for the level. 0x87C610 + 4 f: people of faction f dead since the
  * count began (Foundry_CountDeaths; one of two factions counts for both),
- * 0x87B630 all of them, within the radius at 0x87B63C (0: anywhere) of
- * 0x87B634, 0x87B638 (x, z). */
+ * 0x87C630 all of them, within the radius at 0x87C63C (0: anywhere) of
+ * 0x87C634, 0x87C638 (x, z). */
 static float g_ai_player_x, g_ai_player_z;
 static int g_ai_player_seen;
-#define RECOMP_BODY_GEN    0x87B600u
-#define RECOMP_BODY_ASLEEP 0x87B604u
-#define RECOMP_BODY_CIVS   0x87B608u
-#define RECOMP_BODY_DEATHS 0x87B610u
+#define RECOMP_BODY_GEN    0x87C600u
+#define RECOMP_BODY_ASLEEP 0x87C604u
+#define RECOMP_BODY_CIVS   0x87C608u
+#define RECOMP_BODY_DEATHS 0x87C610u
 #define RECOMP_BODIES      4096u
 typedef struct { uint32_t record, id; ULONGLONG since; int civ, dead; } recomp_body;
 static recomp_body g_bodies[RECOMP_BODIES];
@@ -22023,8 +22023,8 @@ void recomp_corpse_note(uint32_t actor, uint32_t factions, uint32_t dead)
     g_body_count = n + 1u;
     }
     if (!dead) return;
-    const float r = guest_f32(0x87B63Cu), dx = guest_f32(actor + 0xE0u) - guest_f32(0x87B634u),
-                dz = guest_f32(actor + 0xE8u) - guest_f32(0x87B638u);
+    const float r = guest_f32(0x87C63Cu), dx = guest_f32(actor + 0xE0u) - guest_f32(0x87C634u),
+                dz = guest_f32(actor + 0xE8u) - guest_f32(0x87C638u);
     if (r > 0.0f && dx * dx + dz * dz > r * r) return;
     for (uint32_t f = 0; f < 9u; f++)
         if (f == 8u || (factions & (1u << f)))
@@ -22387,11 +22387,11 @@ static void script_table_strays(uint32_t count, uint32_t listed)
  * at +0x24. A turret's chain is composed every frame, after the plugins'
  * update (at the input checkpoint), so Foundry_HideJoint's shrink held on a
  * bike without a turret and not on Gaza's gunner bike. Foundry Console
- * writes its hidden joints to 0x87B400 (count, then actor and joint index
+ * writes its hidden joints to 0x87C400 (count, then actor and joint index
  * pairs, up to 48; free guest memory beside the IgnoreAttacks list); after
  * each of those two composers every listed joint of a still wheeled vehicle
  * (vtable 0x2E1968 or 0x2E16D0) is shrunk again to a thousandth. */
-#define RECOMP_HIDDEN_JOINTS 0x87B400u
+#define RECOMP_HIDDEN_JOINTS 0x87C400u
 void recomp_hidden_joints_apply(void)
 {
     const uint32_t n = guest_u32(RECOMP_HIDDEN_JOINTS);
@@ -22435,12 +22435,12 @@ int recomp_xact_list_next_ok(uint32_t next, uint32_t head, uint32_t prev_entry)
 
 int recomp_ai_ignores_attacks(uint32_t ai)
 {
-    const uint32_t n = guest_u32(0x87B000u);
+    const uint32_t n = guest_u32(0x87C000u);
     if (!n || n > 15u || ai < 0x10000u || ai >= 0x04000000u) return 0;
     const uint32_t name = recomp_actor_template_name(guest_u32(ai + 0x10u));
     if (!name) return 0;
     for (uint32_t i = 0; i < n; i++)
-        if (guest_u32(0x87B004u + 4u * i) == name) {
+        if (guest_u32(0x87C004u + 4u * i) == name) {
             static unsigned logged;
             if (logged++ < 8u)
                 xbox_preview_log_event("guest-guard", "ai: %08X (template %08X) takes no grudge: Ai_AddEnemy skipped", ai, name);

@@ -9,10 +9,10 @@
  * rounds by chance there instead. A zone's own numbers are never changed: a
  * script and a save see what they set.
  *
- * 0x87B700 'CRWD', people, vehicles: Foundry_CrowdScale (Foundry Console). */
+ * 0x87C700 'CRWD', people, vehicles: Foundry_CrowdScale (Foundry Console). */
 #ifndef CROWD_SCALE_H
 #define CROWD_SCALE_H
-#define CROWD_AT 0x87B700u
+#define CROWD_AT 0x87C700u
 #define CROWD_TAG 0x43525744u
 #define CROWD_PEOPLE 0x22D44u
 #define CROWD_MANAGER 0x3DC970u

@@ -9,6 +9,9 @@ int recomp_mod_weapon_allowed(uint32_t weapon, uint32_t actor);
 int recomp_mod_weapon_fixed_price(uint32_t weapon);
 int recomp_mod_pda_allowed(uint32_t shop, uint32_t index);
 int recomp_mod_pda_fixed_price(uint32_t shop, uint32_t index);
+/* 0.623: a map's shop prices by contract (Foundry_ShopPrice) */
+float recomp_shop_price_weapon(uint32_t ammo_template);
+float recomp_shop_price_pda(uint32_t shop, uint32_t index);
 int recomp_mod_pda_has_available_supplier(uint32_t shop);
 int recomp_mod_projectile_impact_stun(uint32_t projectile);
 uint32_t recomp_mod_human_voice(uint32_t actor, uint32_t original);

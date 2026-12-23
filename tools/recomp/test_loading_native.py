@@ -86,6 +86,18 @@ int main(void)
     recomp_loading_level(loadpic_hash("solo"));          /* one picture: again and again */
     CHECK(ASK(6) && !strcmp(TEXT, "load_solo_x"));
     CHECK(ASK(6) && !strcmp(TEXT, "load_solo_x"));
+    /* 0.623: stages: the highest whose contract is done, in place of the others */
+    forget();
+    CHECK(loadpic_hash("foundry_done_isle_a2") == g_loadpic[5].done && g_loadpic[5].stage == 2);
+    recomp_loading_level(isle); CHECK(strstr(noted, "(3 of them)"));
+    value(loadpic_hash("foundry_done_isle_a1"), "1.000000");
+    recomp_loading_level(isle); CHECK(strstr(noted, "(1 of them, stage 1)") && ASK(6) && !strcmp(TEXT, "load_isle_1_d"));
+    value(loadpic_hash("foundry_done_isle_a2"), "1.000000");
+    recomp_loading_level(isle); CHECK(strstr(noted, "(2 of them, stage 2)"));
+    for (int i = 0; i < 20; i++) CHECK(ASK(6) && !strncmp(TEXT, "load_isle_2_", 12));
+    value(LOADPIC_FREE_MAP, "isle");                     /* a save made there, on its way */
+    recomp_loading_level(LOADPIC_SW); CHECK(strstr(noted, "stage 2), on the way"));
+    recomp_loading_level(loadpic_hash("late")); CHECK(!ASK(6));   /* only a stage's, not yet */
     puts("PASS");
     return 0;
 }
@@ -100,7 +112,9 @@ class LoadingPictures(unittest.TestCase):
         if not cc and not (tools and kits):
             self.skipTest('no C compiler')
         with tempfile.TemporaryDirectory() as d:
-            (Path(d) / 'loading.txt').write_text('isle load_isle_a\nisle load_isle_b\nsolo load_solo_x\nisle load_isle_c\n')
+            (Path(d) / 'loading.txt').write_text('isle load_isle_a\nisle load_isle_b\nsolo load_solo_x\nisle load_isle_c\n'
+                                                 'isle load_isle_1_d 1 isle_a1\nisle load_isle_2_e 2 isle_a2\n'
+                                                 'isle load_isle_2_f 2 isle_a2\nlate load_late_1_g 1 isle_a9\n')
             c = Path(d) / 'loading.c'
             c.write_text(PRELUDE + HEADER.read_text(encoding='utf-8') + HARNESS, encoding='utf-8')
             exe = Path(d) / 'loading.exe'

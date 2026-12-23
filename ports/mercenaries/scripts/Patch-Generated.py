@@ -15266,6 +15266,9 @@ PATCHES += (
     # index (0x3C0700) has 128 slots already. 0x3C2700 is the current mission's
     # own object, not the table's end, and stays. The front end's lists
     # (0xD7A50, 0xD7AA0, 0xDB900, 0xDBA20) still look at the first 64.
+    # Foundry Console's and the port's shared words were inside it (0x87B000 on,
+    # entry 68: clobbered by a mod with 17 contracts or more); since 0.623
+    # they're at 0x87C000-0x87D200, above it.
     GeneratedPatch("Mission table room for 96 at 0015EF40",
         "loc_0015EF40: ;\n    eax = 0; /* xor self */\n    MEM32(0x3C04E8) = eax;\n    MEM32(0x3C04EC) = eax;\n    MEM32(0x3C04F0) = eax;\n    MEM32(0x3C04F4) = eax;\n    MEM32(0x3C04D8) = eax;\n    MEM32(0x3C04DC) = eax;\n    MEM32(0x3C04E0) = eax;\n    MEM32(0x3C04E4) = eax;\n    ecx = 0x3C0900;\n    /* nop */\n\nloc_0015EF70: ;\n    PUSH32(esp, 0); sub_0015EE20(); /* call 0x0015EE20 */\n\nloc_0015EF75: ;\n    ecx = ecx + 0x78;\n    if (CMP_L(ecx, 0x3C2700)) goto loc_0015EF70; /* jl: less (signed <) */\n\nloc_0015EF80: ;\n    esp += 4; return; /* ret */\n",
         "loc_0015EF40: ;\n    eax = 0; /* xor self */\n    MEM32(0x3C04E8) = eax;\n    MEM32(0x3C04EC) = eax;\n    MEM32(0x3C04F0) = eax;\n    MEM32(0x3C04F4) = eax;\n    MEM32(0x3C04D8) = eax;\n    MEM32(0x3C04DC) = eax;\n    MEM32(0x3C04E0) = eax;\n    MEM32(0x3C04E4) = eax;\n    ecx = 0x879000;\n    /* nop */\n\nloc_0015EF70: ;\n    PUSH32(esp, 0); sub_0015EE20(); /* call 0x0015EE20 */\n\nloc_0015EF75: ;\n    ecx = ecx + 0x78;\n    if (CMP_L(ecx, 0x87BD00)) goto loc_0015EF70; /* jl: less (signed <) */\n\nloc_0015EF80: ;\n    esp += 4; return; /* ret */\n"),
@@ -15287,6 +15290,19 @@ PATCHES += (
     GeneratedPatch("Mission table room for 96 at 00254A00",
         "loc_00254A00: ;\n    PUSH32(esp, 0x209040);\n    PUSH32(esp, 0x40);\n    PUSH32(esp, 0x78);\n    PUSH32(esp, 0x3C0900);\n    PUSH32(esp, 0); sub_002378CF(); /* call 0x002378CF */\n\nloc_00254A13: ;\n    esp += 4; return; /* ret */\n",
         "loc_00254A00: ;\n    PUSH32(esp, 0x209040);\n    PUSH32(esp, 0x60);\n    PUSH32(esp, 0x78);\n    PUSH32(esp, 0x879000);\n    PUSH32(esp, 0); sub_002378CF(); /* call 0x002378CF */\n\nloc_00254A13: ;\n    esp += 4; return; /* ret */\n"),
+    # A map's shop prices by contract (foundry 0.623, Foundry_ShopPrice): the
+    # price the PDA shows (0xCAE90), the one charged (0x166E0) and the support
+    # menu's (0x32620, also "can you afford it") times the item's factor
+    # (mod_extensions.c, 1 for everything not listed).
+    GeneratedPatch("Shop price shown by contract",
+        "    fp_top() *= (double)SMEM32(esi + eax * 4 + 0x1198); /* fimul memory */\n    fp_top() += MEMF(0x2DC340); /* fadd memory */\n    MEMD(esp) = fp_top(); fp_pop(); /* fstp */",
+        "    fp_top() *= (double)SMEM32(esi + eax * 4 + 0x1198); /* fimul memory */\n    { extern float recomp_shop_price_pda(uint32_t, uint32_t); fp_top() *= recomp_shop_price_pda(esi, edi); }   /* foundry 0.623: Foundry_ShopPrice */\n    fp_top() += MEMF(0x2DC340); /* fadd memory */\n    MEMD(esp) = fp_top(); fp_pop(); /* fstp */"),
+    GeneratedPatch("Shop price charged by contract",
+        "loc_0001677D: ;\n    fp_push(MEMF(esp + 0x10)); /* fld float */",
+        "loc_0001677D: ;\n    { extern float recomp_shop_price_weapon(uint32_t); fp_top() *= recomp_shop_price_weapon(MEM32(esi + 0x1A4)); }   /* foundry 0.623: Foundry_ShopPrice */\n    fp_push(MEMF(esp + 0x10)); /* fld float */"),
+    GeneratedPatch("Support menu price by contract",
+        "loc_000326CB: ;\n    fp_push(MEMF(esp + 0x10)); /* fld float */",
+        "loc_000326CB: ;\n    fp_push(MEMF(esp + 0x10)); /* fld float */\n    { extern float recomp_shop_price_weapon(uint32_t); fp_top() *= recomp_shop_price_weapon(MEM32(esi + 0x1A4)); }   /* foundry 0.623: Foundry_ShopPrice */"),
     # Airstrike reactions by distance: every incoming strike broadcasts 0xEC013C64
     # to all humans and each ducks (fb_upright_airstrikereact, 0x4DB50) wherever it
     # is; the three senders note their strike (g_recomp_strike_obj) and a human
@@ -15917,8 +15933,8 @@ PATCHES += (
 
 # foundry 0.617: rows of a mod's own under the pay on the contract-complete
 # panel (the element drawn by 0xE8140: a frame 400 wide sized from its text
-# rows, then the title, the fee, and the bonus when there is one). 0x87B800:
-# how many (6 at most); 0x87B810 + 96 i: the row's text (64 bytes) and its
+# rows, then the title, the fee, and the bonus when there is one). 0x87C800:
+# how many (6 at most); 0x87C810 + 96 i: the row's text (64 bytes) and its
 # value (32), written by Foundry Console's Foundry_ResultLine. The frame
 # grows by the rows (+0x14, a row's height) and each is drawn as the bonus
 # is, its value at the right edge, narrower if the two don't fit. They're
@@ -15927,15 +15943,15 @@ PATCHES += (
     GeneratedPatch("Result rows: the panel's height at 000E81C3",
         "loc_000E81C3: ;\n",
         "loc_000E81C3: ;\n"
-        "    { const uint32_t _rows = MEM32(0x87B800u); if (_rows && _rows <= 6u) MEMF(esp + 0xC) = MEMF(esp + 0xC) + (float)_rows * MEMF(esp + 0x14); }   /* foundry 0.617 */\n"),
+        "    { const uint32_t _rows = MEM32(0x87C800u); if (_rows && _rows <= 6u) MEMF(esp + 0xC) = MEMF(esp + 0xC) + (float)_rows * MEMF(esp + 0x14); }   /* foundry 0.617 */\n"),
     GeneratedPatch("Result rows drawn at 000E855A",
         "loc_000E855A: ;\n",
         "loc_000E855A: ;\n"
-        "    { const uint32_t _rows = MEM32(0x87B800u);   /* foundry 0.617: a mod's own rows */\n"
+        "    { const uint32_t _rows = MEM32(0x87C800u);   /* foundry 0.617: a mod's own rows */\n"
         "      const float _x = MEMF(esp + 0x10) - MEMF(esi + 0x2C), _step = MEMF(esp + 0x14);\n"
         "      float _y = MEMF(esp + 0xC) - MEMF(esi + 0x30);\n"
         "      for (uint32_t _r = 0; _rows <= 6u && _r < _rows; _r++) {\n"
-        "        const uint32_t _text = 0x87B810u + 96u * _r, _value = _text + 64u;\n"
+        "        const uint32_t _text = 0x87C810u + 96u * _r, _value = _text + 64u;\n"
         "        const float _right = MEMF(esi + 0x34) + MEMF(esi + 0x3C) - MEMF(esi + 0x44) - MEMF(esi + 0x2C);\n"
         "        float _tw, _vw, _sx = 1.3f;\n"
         "        _y += _step;\n"
@@ -15986,7 +16002,7 @@ PATCHES += (
         "loc_002159E1: ;\n    { uint32_t recomp_ground_glow(uint32_t, uint32_t); const uint32_t _at = recomp_ground_glow(_model_shader, esi);   /* foundry 0.622 */\n      if (_at) { ecx = 0; edx = _at; PUSH32(esp, 0); sub_00288900(); } }\n"),
     GeneratedPatch("Result rows cleared at 00184266",
         "loc_00184266: ;\n",
-        "loc_00184266: ;\n    MEM32(0x87B800u) = 0;   /* foundry 0.617: the rows were this screen's */\n"),
+        "loc_00184266: ;\n    MEM32(0x87C800u) = 0;   /* foundry 0.617: the rows were this screen's */\n"),
 )
 
 if __name__ == "__main__":

@@ -12,16 +12,16 @@
  * A glowing texture's draw gets its light back: its colour constant times
  * the daylight over the light now.
  *
- * 0x87B710 'GRND', r g b (1: as baked); 0x87B720 r g b (daylight over the
- * light now), count at 0x87B72C; 0x87BA80 count times (texture's name hash,
+ * 0x87C710 'GRND', r g b (1: as baked); 0x87C720 r g b (daylight over the
+ * light now), count at 0x87C72C; 0x87CA80 count times (texture's name hash,
  * strength). Foundry Console writes them (Foundry_SkyCycle). */
 #ifndef GROUND_LIGHT_H
 #define GROUND_LIGHT_H
-#define GROUND_AT 0x87B710u
+#define GROUND_AT 0x87C710u
 #define GROUND_TAG 0x47524E44u
-#define GROUND_GLOW 0x87B720u
-#define GROUND_LIST 0x87BA80u
-#define GROUND_CONSTANT 0x87B7F0u    /* a constant's four floats, for the game to upload */
+#define GROUND_GLOW 0x87C720u
+#define GROUND_LIST 0x87CA80u
+#define GROUND_CONSTANT 0x87C7F0u    /* a constant's four floats, for the game to upload */
 #define GROUND_GLOWS 64u
 
 static int ground_shader_ready;
