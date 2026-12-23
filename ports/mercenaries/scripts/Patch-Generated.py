@@ -15300,6 +15300,11 @@ PATCHES += (
     GeneratedPatch("Shop price charged by contract",
         "loc_0001677D: ;\n    fp_push(MEMF(esp + 0x10)); /* fld float */",
         "loc_0001677D: ;\n    { extern float recomp_shop_price_weapon(uint32_t); fp_top() *= recomp_shop_price_weapon(MEM32(esi + 0x1A4)); }   /* foundry 0.623: Foundry_ShopPrice */\n    fp_push(MEMF(esp + 0x10)); /* fld float */"),
+    # Utility_PlayMovie('foundry_credits') (0.624): straight to the page retail's
+    # last movie ends on (0x59C00449, 0xF9B2AA8A: the credits, then the main menu)
+    GeneratedPatch("Credits without a movie",
+        "loc_00113A24: ;\n    PUSH32(esp, ebx);\n    PUSH32(esp, 0xAEF39CCFu);\n    MEM32(0x42BE30) = eax;\n",
+        "loc_00113A24: ;\n    if (eax == 0xFE808787u) {   /* foundry 0.624: 'foundry_credits' */\n        PUSH32(esp, 0xF9B2AA8Au);\n        PUSH32(esp, 0x59C00449u);\n        PUSH32(esp, 0); sub_0017A0A0(); /* call 0x0017A0A0 */\n        goto loc_00113A34;\n    }\n    PUSH32(esp, ebx);\n    PUSH32(esp, 0xAEF39CCFu);\n    MEM32(0x42BE30) = eax;\n"),
     GeneratedPatch("Support menu price by contract",
         "loc_000326CB: ;\n    fp_push(MEMF(esp + 0x10)); /* fld float */",
         "loc_000326CB: ;\n    fp_push(MEMF(esp + 0x10)); /* fld float */\n    { extern float recomp_shop_price_weapon(uint32_t); fp_top() *= recomp_shop_price_weapon(MEM32(esi + 0x1A4)); }   /* foundry 0.623: Foundry_ShopPrice */"),
