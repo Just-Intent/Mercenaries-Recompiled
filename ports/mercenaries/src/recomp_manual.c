@@ -13362,6 +13362,7 @@ void recomp_target_manager_checkpoint(uint32_t stage, uint32_t manager,
 }
 
 #include "crowd_scale.h"
+#include "ground_light.h"
 
 uint32_t recomp_traffic_random_path_target(uint32_t manager,
                                            uint32_t path_record,
